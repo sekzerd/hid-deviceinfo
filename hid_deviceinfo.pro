@@ -1,13 +1,10 @@
 TEMPLATE = subdirs
 
-CONFIG += warn_off no_batch
+CONFIG += ordered warn_off
 
+SUBDIRS = hid app
 
-SUBDIRS += HIDControl
-SUBDIRS += MainUI
+hid.file = src/hid/hid.pro
+app.file = src/app/app.pro
 
-
-MainUI.depends += HIDControl
-
-
-
+app.depends = hid

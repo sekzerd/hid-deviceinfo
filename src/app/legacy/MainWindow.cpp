@@ -17,8 +17,7 @@
 #include <QtConcurrent>
 #include <QtDebug>
 
-MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), ui(new Ui::MainWindow) {
+MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
     ui->setupUi(this);
     QThreadPool::globalInstance()->setMaxThreadCount(6);
 
@@ -36,12 +35,11 @@ MainWindow::MainWindow(QWidget *parent)
         c.pid = msg;
         c.save();
     });
-
 }
 
 MainWindow::~MainWindow() {}
 
-void MainWindow::closeEvent(QCloseEvent *event) {}
+void MainWindow::closeEvent(QCloseEvent* event) {}
 
 void MainWindow::reload_device() {
     auto fill = [](QString input, int len = 4) -> QString {
@@ -75,8 +73,7 @@ void MainWindow::reload_device() {
             }
         }
         if (!founded) {
-            ui->cb_devices->addItem(info,
-                                    QVariant(QString::fromUtf8(doc.toJson())));
+            ui->cb_devices->addItem(info, QVariant(QString::fromUtf8(doc.toJson())));
         }
     }
 }
@@ -89,8 +86,7 @@ void MainWindow::load_path(int vid, int pid) {
         if (p["vendor_id"].toInt() == vid && p["product_id"].toInt() == pid) {
             QString path = p["path"].toString();
             QJsonDocument doc(p);
-            ui->cb_paths->addItem(path,
-                                  QVariant(QString::fromUtf8(doc.toJson())));
+            ui->cb_paths->addItem(path, QVariant(QString::fromUtf8(doc.toJson())));
         }
     }
 }
@@ -113,19 +109,18 @@ void MainWindow::load_info(QString path, QVariant payload) {
     ui->lb_pid->setText(fill(QString::number(obj["product_id"].toInt(), 16)));
     ui->lb_product->setText(obj["product_string"].toString());
     ui->lb_manufacturer->setText(obj["manufacturer_string"].toString());
-    ui->lb_interface_num->setText(
-        QString::number(obj["interface_number"].toInt()));
+    ui->lb_interface_num->setText(QString::number(obj["interface_number"].toInt()));
     ui->lb_release_num->setText(QString::number(obj["release_number"].toInt()));
 
     ui->lb_usage->setText(QString::number(obj["usage"].toInt()));
     ui->lb_usage_page->setText(QString::number(obj["usage_page"].toInt()));
     ui->lb_serial_num->setText(obj["serial_number"].toString());
 
-    hid_device *dev =
-        hid_open_path(obj["path"].toString().toStdString().data());
+    hid_device* dev = hid_open_path(obj["path"].toString().toStdString().data());
     ui->lb_feature_len->setText(QString::number(dev->feature_report_length));
     ui->lb_output_len->setText(QString::number(dev->output_report_length));
     ui->lb_input_len->setText(QString::number(dev->input_report_length));
+    _dev = dev;
 }
 
 void MainWindow::init_connect() {
@@ -141,8 +136,7 @@ void MainWindow::init_connect() {
 
         load_path(vid, pid);
     });
-    connect(ui->btn_reload_devices, &QPushButton::clicked, this,
-            [=]() { reload_device(); });
+    connect(ui->btn_reload_devices, &QPushButton::clicked, this, [=]() { reload_device(); });
     connect(ui->cb_paths, &QComboBox::currentTextChanged, this, [=]() {
         auto d = ui->cb_paths->currentData();
         load_info(ui->cb_paths->currentText(), d);
@@ -162,8 +156,7 @@ void MainWindow::init_connect() {
         auto delete_func = [=]() -> bool {
             for (auto i = 0; i < ui->cb_devices->count(); i++) {
                 auto d = ui->cb_devices->itemData(i);
-                QJsonDocument doc =
-                    QJsonDocument::fromJson(d.toString().toUtf8());
+                QJsonDocument doc = QJsonDocument::fromJson(d.toString().toUtf8());
                 if (doc.isNull() || !doc.isObject()) {
                     continue;
                 }
@@ -186,6 +179,20 @@ void MainWindow::init_connect() {
             clear_ui();
         }
     });
+    connect(ui->btn_write, &QPushButton::clicked, this, [=]() {
+        auto text = ui->edit_write->toPlainText();
+        if (text.isEmpty()) {
+            return;
+        }
+        QByteArray hexData = QByteArray::fromHex(text.toLatin1());
+        int len = hexData.size();
+        char* data = hexData.data();
+        hid_write(_dev, (unsigned char*)data, len);
+
+        Config c;
+        c.write_buffer = text;
+        c.save();
+    });
 }
 
 QJsonArray MainWindow::fetch_devices() {
@@ -196,7 +203,7 @@ QJsonArray MainWindow::fetch_devices() {
     pCur_Devs = pDevs;
 
     for (; pCur_Devs != nullptr; pCur_Devs = pCur_Devs->next) {
-        hid_device *hid_device = hid_open_path(pCur_Devs->path);
+        hid_device* hid_device = hid_open_path(pCur_Devs->path);
         if (!hid_device) {
             continue;
         }
@@ -204,13 +211,10 @@ QJsonArray MainWindow::fetch_devices() {
         obj["path"] = pCur_Devs->path;
         obj["vendor_id"] = (int)pCur_Devs->vendor_id;
         obj["product_id"] = (int)pCur_Devs->product_id;
-        obj["serial_number"] =
-            QString::fromWCharArray(pCur_Devs->serial_number);
+        obj["serial_number"] = QString::fromWCharArray(pCur_Devs->serial_number);
         obj["release_number"] = (int)pCur_Devs->release_number;
-        obj["manufacturer_string"] =
-            QString::fromWCharArray(pCur_Devs->manufacturer_string);
-        obj["product_string"] =
-            QString::fromWCharArray(pCur_Devs->product_string);
+        obj["manufacturer_string"] = QString::fromWCharArray(pCur_Devs->manufacturer_string);
+        obj["product_string"] = QString::fromWCharArray(pCur_Devs->product_string);
         obj["usage_page"] = (int)pCur_Devs->usage_page;
         obj["usage"] = (int)pCur_Devs->usage;
         obj["interface_number"] = (int)pCur_Devs->interface_number;
@@ -223,6 +227,8 @@ void MainWindow::init_ui() {
     Config c;
     ui->le_vid->setText(c.vid);
     ui->le_pid->setText(c.pid);
+    ui->edit_write->setPlainText(c.write_buffer);
+    ui->edit_read->setPlainText(c.read_buffer);
 }
 
 void MainWindow::clear_ui() {

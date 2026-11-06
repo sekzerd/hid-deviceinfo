@@ -55,20 +55,20 @@ public:
     ConfigLoader() = default;
 
     bool load();
-    bool load(const QString &path);
+    bool load(const QString& path);
 
     bool save();
-    bool save(const QString &path);
+    bool save(const QString& path);
 
 public:
-    static ConfigLoader *instance();
+    static ConfigLoader* instance();
 
 public:
-    ConfigData *_data = nullptr;
+    ConfigData* _data = nullptr;
 
 private:
-    static ConfigLoader *_instance;
+    static ConfigLoader* _instance;
     QString _config_name = "config.json";
 };
 
-#endif // CONFIG_LOADER_H
+#endif  // CONFIG_LOADER_H
