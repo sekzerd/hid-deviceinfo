@@ -6,6 +6,8 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QTranslator>
 #include <QtQml/qqml.h>
 
 #include <cstdio>
@@ -70,6 +72,19 @@ int main(int argc, char *argv[]) {
   AppConfig config;
   HidBackend backend;
 
+  // English is the QML source language, so the UI defaults to it. Only the
+  // Chinese translation is bundled (see lrelease/embed_translations in
+  // app.pro), and it is installed on demand.
+  QTranslator translator;
+  const auto applyLanguage = [&translator](const QString &language) {
+    QCoreApplication::removeTranslator(&translator);
+    if (language.startsWith(QStringLiteral("zh"), Qt::CaseInsensitive) &&
+        translator.load(QStringLiteral(":/i18n/hid_deviceinfo_zh_CN.qm"))) {
+      QCoreApplication::installTranslator(&translator);
+    }
+  };
+  applyLanguage(config.language());
+
   qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/qml/theme/Theme.qml")),
                            "HidTool", 1, 0, "Theme");
   qmlRegisterSingletonInstance("HidTool", 1, 0, "AppConfig", &config);
@@ -78,7 +93,28 @@ int main(int argc, char *argv[]) {
       "HidTool", 1, 0, "DeviceListModel",
       QStringLiteral("DeviceListModel is owned by HidBackend"));
 
+  // Render the QML scene through the GPU (scene graph / OpenGL) instead of
+  // letting a static Qt build silently fall back to the software rasterizer
+  // when no hardware backend can be resolved at runtime.
+  QQuickWindow::setSceneGraphBackend(QSGRendererInterface::OpenGL);
+
+  // Keep the scene graph render loop on its own thread so QML animations stay
+  // smooth while the GUI thread is busy polling HID reports. The default is
+  // already threaded on Windows; set it explicitly so a polluted environment
+  // cannot downgrade the UI to the single-threaded loop.
+  if (qEnvironmentVariableIsEmpty("QSG_RENDER_LOOP")) {
+    qputenv("QSG_RENDER_LOOP", "threaded");
+  }
+
   QQmlApplicationEngine engine;
+
+  // Re-evaluate every qsTr() binding after the translator changes; the scene
+  // graph picks the new strings up on the next frame without a reload.
+  QObject::connect(&config, &AppConfig::languageChanged, &engine,
+                   [&engine, &config, &applyLanguage] {
+                     applyLanguage(config.language());
+                     engine.retranslate();
+                   });
 
   const QUrl url(QStringLiteral("qrc:/qml/main.qml"));
   QObject::connect(

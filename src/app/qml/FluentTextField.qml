@@ -34,6 +34,19 @@ TextField {
             color: control.readOnly ? Theme.background3 : Theme.background1
             border.width: 1
             border.color: !control.enabled ? Theme.stroke2 : Theme.stroke1
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: 180
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on border.color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
         Rectangle {
@@ -45,6 +58,20 @@ TextField {
             height: control.activeFocus ? Theme.focusRingWidth : control.hovered ? 1 : 0
             radius: 1
             color: control.activeFocus ? Theme.accent : Theme.foreground3
+
+            // The accent underline grows out of the bottom edge on focus.
+            Behavior on height {
+                NumberAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
     }
 }

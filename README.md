@@ -26,6 +26,9 @@ src/
     qml/theme/Theme.qml    Fluent 2 设计令牌（浅色/深色色阶、字体、圆角、间距）
     qml/Fluent*.qml        Fluent 2 组件（按钮、输入框、卡片、下拉框等）
     qml/ThemeToggle.qml    浅色/深色主题切换按钮
+    qml/LanguageToggle.qml 中英文切换按钮
+  translations/
+    hid_deviceinfo_zh_CN.ts 中文翻译源文件（构建时编译并嵌入）
 ```
 
 ## 构建
@@ -78,6 +81,40 @@ python build.py --run         :: 构建并运行
 - 控件高度 28px，输入控件聚焦时显示 2px 品牌色底边，悬停时显示 1px
   中性色底边；卡片使用 8px 圆角、1px 描边和轻微投影。
 - 窗口默认且最小尺寸为 800×600（可放大），内容超出时页面可滚动。
+
+### 多语言
+
+- 界面文案统一通过 `qsTr()`（QML）与 `tr()`（C++）标记，**源语言为英文，
+  默认即显示英文**；中文翻译存于 `translations/hid_deviceinfo_zh_CN.ts`。
+- 构建时由 qmake 自动调用 `lrelease` 编译 `.ts`，并通过
+  `embed_translations` 把 `.qm` 嵌入资源系统（`:/i18n/`），因此发布的可执行
+  文件仍然不依赖外部语言文件。
+- 右上角主题按钮旁的语言按钮显示将要切换到的语言（英文界面显示“中”，中文
+  界面显示“EN”）；切换后通过 `QQmlEngine::retranslate()` 即时生效，无需重启。
+- 选择写入配置文件的 `language` 键（`en` / `zh`），默认 `en`。
+- 修改文案后重新提取翻译：
+
+  ```bat
+  lupdate src/app/app.pro -ts translations/hid_deviceinfo_zh_CN.ts
+  ```
+
+  然后用 Qt Linguist（或直接编辑 `.ts`）补充翻译，重新构建即可。
+
+### 渲染与动画
+
+- QML 场景图固定走 GPU（OpenGL）渲染：`main.cpp` 在加载界面前调用
+  `QQuickWindow::setSceneGraphBackend(QSGRendererInterface::OpenGL)`，避免静态
+  Qt 构建在未解析到硬件后端时静默回退到软件光栅化；同时把
+  `QSG_RENDER_LOOP` 固定为 `threaded`，让动画在 GUI 线程轮询 HID 数据时仍然
+  保持流畅。
+- 卡片投影使用 `DropShadow { cached: true }`，模糊结果缓存在 GPU 纹理中，
+  只在卡片尺寸或主题变化时重新计算。
+- 图标全部由场景图图元绘制：下拉框箭头由两块旋转矩形拼成，不再使用 CPU
+  光栅化的 Canvas；主题切换按钮的 Canvas 图标只绘制一次，之后作为纹理参与
+  旋转动画。
+- 动效：页头与卡片错峰淡入上移、按钮悬停/按下的配色与缩放过渡、输入框聚焦
+  时下划线展开、下拉弹层淡入缩放、错误提示从底部滑入、连接状态指示点呼吸、
+  主题图标旋转，切换浅色/深色时颜色平滑过渡。
 
 ### 主题
 

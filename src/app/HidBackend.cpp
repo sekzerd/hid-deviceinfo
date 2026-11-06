@@ -20,7 +20,7 @@ void HidBackend::refreshByVidPid(const QString &vid, const QString &pid) {
   quint16 vidValue = 0;
   quint16 pidValue = 0;
   if (!parseHexId(vid, &vidValue) || !parseHexId(pid, &pidValue)) {
-    reportError(tr("VID/PID 格式无效：%1 / %2").arg(vid, pid));
+    reportError(tr("Invalid VID/PID: %1 / %2").arg(vid, pid));
     return;
   }
   reload(HidEnumerator::enumerateByVidPid(vidValue, pidValue));
@@ -30,13 +30,13 @@ void HidBackend::openDevice(int row) {
   const HidDeviceInfo *info = m_devices->deviceAt(row);
   if (!info) {
     closeDevice();
-    reportError(tr("没有可用的设备"));
+    reportError(tr("No device available"));
     return;
   }
 
   if (!m_device.open(info->path)) {
     closeDevice();
-    reportError(tr("打开设备失败：%1").arg(info->path));
+    reportError(tr("Failed to open device: %1").arg(info->path));
     return;
   }
 
@@ -72,15 +72,15 @@ void HidBackend::closeDevice() {
 int HidBackend::writeHex(const QString &hex) {
   const QByteArray data = parseHexBytes(hex);
   if (data.isEmpty()) {
-    reportError(tr("待发送的数据为空或不是合法的十六进制"));
+    reportError(tr("The data to send is empty or not valid hexadecimal"));
     return -1;
   }
 
   const int written = m_device.write(data);
   if (written < 0) {
     const QString detail = m_device.errorString();
-    reportError(detail.isEmpty() ? tr("写入失败")
-                                 : tr("写入失败：%1").arg(detail));
+    reportError(detail.isEmpty() ? tr("Write failed")
+                                 : tr("Write failed: %1").arg(detail));
   }
   return written;
 }

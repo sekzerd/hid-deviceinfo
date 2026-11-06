@@ -28,32 +28,66 @@ ComboBox {
     contentItem: Text {
         leftPadding: control.leftPadding
         rightPadding: control.rightPadding + 16
-        text: control.count === 0 ? qsTr("未找到 HID 设备") : control.displayText
+        text: control.count === 0 ? qsTr("No HID device found") : control.displayText
         font: control.font
         color: control.count === 0 ? Theme.foreground4 : control.enabled ? Theme.foreground1 : Theme.foregroundDisabled
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideMiddle
     }
 
-    indicator: Canvas {
+    indicator: Item {
+        id: chevron
         x: control.width - width - Theme.spaceS - 2
         y: (control.height - height) / 2
-        width: 10
-        height: 7
-        contextType: "2d"
+        width: 8
+        height: 4
 
-        onPaint: {
-            var ctx = getContext("2d");
-            ctx.reset();
-            ctx.strokeStyle = control.enabled ? Theme.foreground3 : Theme.foregroundDisabled;
-            ctx.lineWidth = 1.4;
-            ctx.lineCap = "round";
-            ctx.lineJoin = "round";
-            ctx.beginPath();
-            ctx.moveTo(1, 1);
-            ctx.lineTo(width / 2, height - 1);
-            ctx.lineTo(width - 1, 1);
-            ctx.stroke();
+        // Flip the chevron while the popup opens; the glyph is made of two
+        // rotated rectangles so it is drawn by the scene graph, not the CPU.
+        rotation: control.popup.visible ? 180 : 0
+        Behavior on rotation {
+            NumberAnimation {
+                duration: 160
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        Rectangle {
+            x: 0.3
+            y: -0.7
+            width: 5
+            height: 1.4
+            radius: 0.7
+            antialiasing: true
+            transformOrigin: Item.Left
+            rotation: 45
+            color: control.enabled ? Theme.foreground3 : Theme.foregroundDisabled
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
+
+        Rectangle {
+            x: 2.4
+            y: -0.7
+            width: 5
+            height: 1.4
+            radius: 0.7
+            antialiasing: true
+            transformOrigin: Item.Right
+            rotation: -45
+            color: control.enabled ? Theme.foreground3 : Theme.foregroundDisabled
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
     }
 
@@ -79,6 +113,13 @@ ComboBox {
             anchors.margins: 2
             radius: Theme.radiusMedium
             color: item.highlighted ? Theme.subtleHover : "transparent"
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: 100
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
     }
 
@@ -89,6 +130,19 @@ ComboBox {
             color: control.enabled ? Theme.background1 : Theme.background3
             border.width: 1
             border.color: !control.enabled ? Theme.stroke2 : Theme.stroke1
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: 180
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on border.color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
         Rectangle {
@@ -100,6 +154,19 @@ ComboBox {
             height: control.activeFocus ? Theme.focusRingWidth : control.hovered ? 1 : 0
             radius: 1
             color: control.activeFocus ? Theme.accent : Theme.foreground3
+
+            Behavior on height {
+                NumberAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
     }
 
@@ -108,6 +175,35 @@ ComboBox {
         width: control.width
         implicitHeight: Math.min(contentItem.implicitHeight + Theme.spaceS, 9 * control.rowHeight + Theme.spaceS)
         padding: Theme.spaceXS
+
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation {
+                    property: "opacity"
+                    from: 0
+                    to: 1
+                    duration: 140
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    property: "scale"
+                    from: 0.97
+                    to: 1
+                    duration: 160
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
+
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"
+                from: 1
+                to: 0
+                duration: 100
+                easing.type: Easing.InCubic
+            }
+        }
 
         contentItem: ListView {
             clip: true

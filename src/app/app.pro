@@ -7,6 +7,11 @@ ROOT = $$clean_path($$PWD/../..)
 
 CONFIG += warn_off no_batch c++14
 
+# Compile the .ts catalogs and embed the resulting .qm files as :/i18n/*.qm.
+CONFIG += lrelease embed_translations
+
+TRANSLATIONS += $$ROOT/translations/hid_deviceinfo_zh_CN.ts
+
 # Sources are UTF-8 encoded; MSVC would otherwise assume the ANSI code page.
 msvc: QMAKE_CXXFLAGS += /utf-8
 msvc: QMAKE_CFLAGS += /utf-8

@@ -30,6 +30,19 @@ TextArea {
             color: control.readOnly ? Theme.background3 : Theme.background1
             border.width: 1
             border.color: !control.enabled ? Theme.stroke2 : Theme.stroke1
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: 180
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on border.color {
+                ColorAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
         Rectangle {
@@ -41,6 +54,14 @@ TextArea {
             height: control.activeFocus ? Theme.focusRingWidth : 0
             radius: 1
             color: Theme.accent
+
+            // The accent underline grows out of the bottom edge on focus.
+            Behavior on height {
+                NumberAnimation {
+                    duration: 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
     }
 }

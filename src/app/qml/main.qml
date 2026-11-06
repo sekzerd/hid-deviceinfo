@@ -13,12 +13,19 @@ Window {
     height: 600
     minimumWidth: 800
     minimumHeight: 600
-    title: qsTr("HID 设备信息")
+    title: qsTr("HID Device Info")
     color: Theme.background3
 
     property var device: HidBackend.currentDevice
     property bool autoReadEnable: false
     property string errorMessage: ""
+
+    Behavior on color {
+        ColorAnimation {
+            duration: 200
+            easing.type: Easing.OutCubic
+        }
+    }
 
     Binding {
         target: Theme
@@ -96,8 +103,40 @@ Window {
             // Page header                                                  //
             // ------------------------------------------------------------ //
             RowLayout {
+                id: headerRow
                 Layout.fillWidth: true
                 spacing: Theme.spaceS
+
+                opacity: 0
+                transform: Translate {
+                    id: headerOffset
+                    y: 8
+                }
+
+                Component.onCompleted: headerIntro.start()
+
+                SequentialAnimation {
+                    id: headerIntro
+                    PauseAnimation {
+                        duration: 40
+                    }
+                    ParallelAnimation {
+                        NumberAnimation {
+                            target: headerRow
+                            property: "opacity"
+                            to: 1
+                            duration: 220
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: headerOffset
+                            property: "y"
+                            to: 0
+                            duration: 280
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
 
                 Rectangle {
                     Layout.preferredWidth: 36
@@ -120,7 +159,7 @@ Window {
                     spacing: Theme.spaceXXS
 
                     Text {
-                        text: qsTr("HID 设备信息")
+                        text: qsTr("HID Device Info")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeTitle3
                         font.weight: Font.DemiBold
@@ -128,7 +167,7 @@ Window {
                     }
 
                     Text {
-                        text: qsTr("查看 USB HID 设备详情并调试数据收发")
+                        text: qsTr("Inspect USB HID devices and debug report transfers")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeCaption + 1
                         color: Theme.foreground3
@@ -147,6 +186,10 @@ Window {
                         active: root.deviceValue("path") !== ""
                     }
 
+                    LanguageToggle {
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
                     ThemeToggle {
                         Layout.alignment: Qt.AlignVCenter
                         onClicked: {
@@ -162,6 +205,7 @@ Window {
             // ------------------------------------------------------------ //
             FluentCard {
                 Layout.fillWidth: true
+                appearDelay: 80
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -177,7 +221,7 @@ Window {
                     }
 
                     FluentButton {
-                        text: qsTr("重新加载")
+                        text: qsTr("Reload")
                         variant: "secondary"
                         onClicked: HidBackend.refresh()
                     }
@@ -218,7 +262,7 @@ Window {
                     }
 
                     FluentButton {
-                        text: qsTr("查找设备")
+                        text: qsTr("Find Device")
                         variant: "primary"
                         onClicked: HidBackend.refreshByVidPid(AppConfig.vid, AppConfig.pid)
                     }
@@ -230,7 +274,8 @@ Window {
             // ------------------------------------------------------------ //
             FluentCard {
                 Layout.fillWidth: true
-                title: qsTr("设备信息")
+                appearDelay: 140
+                title: qsTr("Device Info")
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -242,7 +287,7 @@ Window {
 
                         Text {
                             Layout.preferredWidth: 64
-                            text: qsTr("设备路径")
+                            text: qsTr("Device Path")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeBody
                             color: Theme.foreground3
@@ -291,56 +336,56 @@ Window {
                         }
 
                         InfoLabel {
-                            text: qsTr("产品名称")
+                            text: qsTr("Product")
                         }
                         InfoValue {
                             text: root.displayValue("product")
                         }
 
                         InfoLabel {
-                            text: qsTr("制造商")
+                            text: qsTr("Manufacturer")
                         }
                         InfoValue {
                             text: root.displayValue("manufacturer")
                         }
 
                         InfoLabel {
-                            text: qsTr("接口号")
+                            text: qsTr("Interface")
                         }
                         InfoValue {
                             text: root.deviceValue("interfaceNumber")
                         }
 
                         InfoLabel {
-                            text: qsTr("版本号")
+                            text: qsTr("Release")
                         }
                         InfoValue {
                             text: root.deviceValue("releaseNumber")
                         }
 
                         InfoLabel {
-                            text: qsTr("用途")
+                            text: qsTr("Usage")
                         }
                         InfoValue {
                             text: root.deviceValue("usage")
                         }
 
                         InfoLabel {
-                            text: qsTr("用途页")
+                            text: qsTr("Usage Page")
                         }
                         InfoValue {
                             text: root.deviceValue("usagePage")
                         }
 
                         InfoLabel {
-                            text: qsTr("序列号")
+                            text: qsTr("Serial Number")
                         }
                         InfoValue {
                             text: root.displayValue("serialNumber")
                         }
 
                         InfoLabel {
-                            text: qsTr("报告长度")
+                            text: qsTr("Report Lengths")
                         }
                         InfoValue {
                             text: root.reportSummary()
@@ -356,7 +401,8 @@ Window {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 180
-                title: qsTr("数据传输")
+                appearDelay: 200
+                title: qsTr("Data Transfer")
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -372,7 +418,7 @@ Window {
                             Layout.fillWidth: true
 
                             Text {
-                                text: qsTr("发送")
+                                text: qsTr("Send")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSizeBody
                                 font.weight: Font.DemiBold
@@ -384,7 +430,7 @@ Window {
                             }
 
                             Text {
-                                text: qsTr("十六进制，空格分隔")
+                                text: qsTr("Hex, space separated")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSizeCaption
                                 color: Theme.foreground3
@@ -397,7 +443,7 @@ Window {
                             Layout.fillHeight: true
                             Layout.preferredHeight: 72
                             Layout.minimumHeight: 56
-                            placeholderText: qsTr("例如 01 02 0A")
+                            placeholderText: qsTr("e.g. 01 02 0A")
                             text: AppConfig.writeBuffer
                             onTextChanged: AppConfig.writeBuffer = text
                         }
@@ -410,7 +456,7 @@ Window {
                             }
 
                             FluentButton {
-                                text: qsTr("发送")
+                                text: qsTr("Send")
                                 variant: "primary"
                                 onClicked: {
                                     if (editWrite.text.trim().length === 0)
@@ -438,7 +484,7 @@ Window {
                             Layout.fillWidth: true
 
                             Text {
-                                text: qsTr("接收")
+                                text: qsTr("Receive")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSizeBody
                                 font.weight: Font.DemiBold
@@ -450,7 +496,7 @@ Window {
                             }
 
                             Text {
-                                text: qsTr("只读")
+                                text: qsTr("Read Only")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSizeCaption
                                 color: Theme.foreground3
@@ -476,12 +522,12 @@ Window {
                             }
 
                             FluentCheckBox {
-                                text: qsTr("自动读取")
+                                text: qsTr("Auto Read")
                                 onCheckedChanged: root.autoReadEnable = checked
                             }
 
                             FluentButton {
-                                text: qsTr("读取")
+                                text: qsTr("Read")
                                 variant: "secondary"
                                 onClicked: root.doRead()
                             }
@@ -500,11 +546,13 @@ Window {
         onTriggered: root.doRead()
     }
 
-    // Fluent 2 style notification toast for backend errors.
+    // Fluent 2 style notification toast for backend errors. It fades and
+    // slides in from the bottom edge instead of snapping into view.
     Rectangle {
         id: errorToast
         z: 100
-        visible: root.errorMessage !== ""
+        visible: opacity > 0
+        opacity: 0
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.spaceL
@@ -514,6 +562,52 @@ Window {
         color: Theme.dangerBackground
         border.width: 1
         border.color: Theme.dangerBorder
+
+        transform: Translate {
+            id: toastOffset
+            y: 12
+        }
+
+        states: [
+            State {
+                name: "hidden"
+                when: root.errorMessage === ""
+                PropertyChanges {
+                    target: errorToast
+                    opacity: 0
+                }
+                PropertyChanges {
+                    target: toastOffset
+                    y: 12
+                }
+            },
+            State {
+                name: "shown"
+                when: root.errorMessage !== ""
+                PropertyChanges {
+                    target: errorToast
+                    opacity: 1
+                }
+                PropertyChanges {
+                    target: toastOffset
+                    y: 0
+                }
+            }
+        ]
+
+        transitions: Transition {
+            NumberAnimation {
+                properties: "opacity"
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: toastOffset
+                properties: "y"
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+        }
 
         RowLayout {
             id: toastRow
@@ -546,6 +640,13 @@ Window {
                 Layout.alignment: Qt.AlignVCenter
                 radius: Theme.radiusMedium
                 color: closeArea.containsMouse ? Theme.dangerHover : "transparent"
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: 120
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Text {
                     anchors.centerIn: parent

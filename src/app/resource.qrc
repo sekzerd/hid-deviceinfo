@@ -7,6 +7,7 @@
         <file>qml/FluentCard.qml</file>
         <file>qml/FluentCheckBox.qml</file>
         <file>qml/FluentComboBox.qml</file>
+        <file>qml/LanguageToggle.qml</file>
         <file>qml/ThemeToggle.qml</file>
         <file>qml/FluentTextArea.qml</file>
         <file>qml/FluentTextField.qml</file>

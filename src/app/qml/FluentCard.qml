@@ -13,12 +13,48 @@ Item {
     id: card
 
     property string title: ""
+    // Delay before the entrance animation starts; stagger cards so the page
+    // assembles itself instead of popping in all at once.
+    property int appearDelay: 0
 
     default property alias contentData: body.data
 
     implicitWidth: 320
     implicitHeight: column.implicitHeight + Theme.cardPadding * 2
 
+    opacity: 0
+    transform: Translate {
+        id: entranceOffset
+        y: 10
+    }
+
+    SequentialAnimation {
+        id: entrance
+        PauseAnimation {
+            duration: card.appearDelay
+        }
+        ParallelAnimation {
+            NumberAnimation {
+                target: card
+                property: "opacity"
+                to: 1
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: entranceOffset
+                property: "y"
+                to: 0
+                duration: 320
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
+
+    Component.onCompleted: entrance.start()
+
+    // Cached on the GPU: the blur is only recomputed when the surface itself
+    // changes (theme switch, resize) instead of on every frame.
     DropShadow {
         anchors.fill: surface
         source: surface
@@ -27,6 +63,7 @@ Item {
         color: Theme.shadowColor
         verticalOffset: 2
         horizontalOffset: 0
+        cached: true
     }
 
     Rectangle {
@@ -36,6 +73,19 @@ Item {
         color: Theme.background1
         border.width: 1
         border.color: Theme.stroke2
+
+        Behavior on color {
+            ColorAnimation {
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on border.color {
+            ColorAnimation {
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+        }
     }
 
     ColumnLayout {

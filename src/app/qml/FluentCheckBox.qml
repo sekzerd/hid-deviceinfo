@@ -41,14 +41,43 @@ CheckBox {
         border.width: control.checked ? 0 : 1
         border.color: control.hovered ? Theme.foreground3 : Theme.stroke1
 
+        Behavior on color {
+            ColorAnimation {
+                duration: 120
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on border.color {
+            ColorAnimation {
+                duration: 120
+                easing.type: Easing.OutCubic
+            }
+        }
+
         Text {
+            id: checkMark
             anchors.centerIn: parent
-            visible: control.checked
+            visible: opacity > 0
+            opacity: control.checked ? 1 : 0
+            scale: control.checked ? 1 : 0.5
             text: "\u2713"
             color: Theme.foregroundOnBrand
             font.family: Theme.fontFamily
             font.pixelSize: 10
             font.weight: Font.Bold
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 110
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on scale {
+                NumberAnimation {
+                    duration: 160
+                    easing.type: Easing.OutBack
+                }
+            }
         }
 
         Rectangle {

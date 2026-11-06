@@ -28,6 +28,15 @@ Button {
     font.pixelSize: Theme.fontSizeBody
     font.weight: Font.DemiBold
 
+    // Press feedback is a GPU transform, so it costs nothing to animate.
+    scale: control.pressed ? 0.97 : 1.0
+    Behavior on scale {
+        NumberAnimation {
+            duration: 120
+            easing.type: Easing.OutCubic
+        }
+    }
+
     contentItem: Text {
         text: control.text
         font: control.font
@@ -39,6 +48,13 @@ Button {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
+
+        Behavior on color {
+            ColorAnimation {
+                duration: 120
+                easing.type: Easing.OutCubic
+            }
+        }
     }
 
     background: Rectangle {
@@ -62,8 +78,22 @@ Button {
             return control.isSubtle ? "transparent" : Theme.background1;
         }
 
+        Behavior on color {
+            ColorAnimation {
+                duration: 120
+                easing.type: Easing.OutCubic
+            }
+        }
+
         border.width: control.isPrimary || control.isSubtle ? 0 : 1
         border.color: control.activeFocus ? Theme.foreground1 : Theme.stroke1
+
+        Behavior on border.color {
+            ColorAnimation {
+                duration: 120
+                easing.type: Easing.OutCubic
+            }
+        }
 
         // Fluent focus ring: 2px outer stroke with a 2px gap.
         Rectangle {

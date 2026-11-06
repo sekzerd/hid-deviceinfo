@@ -15,6 +15,8 @@ class AppConfig : public QObject {
                  readBufferChanged)
   Q_PROPERTY(
       bool darkMode READ darkMode WRITE setDarkMode NOTIFY darkModeChanged)
+  Q_PROPERTY(
+      QString language READ language WRITE setLanguage NOTIFY languageChanged)
 
 public:
   explicit AppConfig(QObject *parent = nullptr);
@@ -34,6 +36,10 @@ public:
   bool darkMode() const;
   void setDarkMode(bool value);
 
+  /*! UI language: "en" (source language, default) or "zh". */
+  QString language() const;
+  void setLanguage(const QString &value);
+
   Q_INVOKABLE void load();
   Q_INVOKABLE void save();
 
@@ -43,6 +49,7 @@ signals:
   void writeBufferChanged();
   void readBufferChanged();
   void darkModeChanged();
+  void languageChanged();
 
 private:
   static QString configFilePath();
@@ -54,6 +61,7 @@ private:
   QString m_writeBuffer;
   QString m_readBuffer;
   bool m_darkMode = false;
+  QString m_language = QStringLiteral("en");
 };
 
 #endif // APPCONFIG_H

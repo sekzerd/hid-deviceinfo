@@ -62,6 +62,20 @@ void AppConfig::setDarkMode(bool value) {
   emit darkModeChanged();
 }
 
+QString AppConfig::language() const { return m_language; }
+
+void AppConfig::setLanguage(const QString &value) {
+  const QString normalized =
+      value.startsWith(QStringLiteral("zh"), Qt::CaseInsensitive)
+          ? QStringLiteral("zh")
+          : QStringLiteral("en");
+  if (m_language == normalized) {
+    return;
+  }
+  m_language = normalized;
+  emit languageChanged();
+}
+
 void AppConfig::load() {
   // Fall back to the file used by older builds so existing settings survive
   // the move to the standard configuration location.
@@ -85,6 +99,8 @@ void AppConfig::load() {
   } else {
     setDarkMode(systemPrefersDark());
   }
+  setLanguage(
+      settings.value(QStringLiteral("language"), m_language).toString());
 }
 
 void AppConfig::save() {
@@ -97,6 +113,7 @@ void AppConfig::save() {
   settings.setValue(QStringLiteral("write_buffer"), m_writeBuffer);
   settings.setValue(QStringLiteral("read_buffer"), m_readBuffer);
   settings.setValue(QStringLiteral("dark_mode"), m_darkMode);
+  settings.setValue(QStringLiteral("language"), m_language);
   settings.sync();
 }
 
