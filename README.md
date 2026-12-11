@@ -1,138 +1,109 @@
 # hid-deviceinfo
 
-一款用于查看 USB HID 设备信息的 Windows 小工具，基于 Qt Quick（QML）实现，
-界面遵循 Fluent 2 Design System。
+一款用于查看 USB HID 设备信息并调试报告收发的 Windows 小工具。
 
-| 浅色                         | 深色                              |
-| ---------------------------- | --------------------------------- |
-| ![浅色主题](img/preview.png) | ![深色主题](img/preview-dark.png) |
+界面由 [KerneTile](https://github.com/Laster-dev/KerneTile)（KerneTile Core + KTUI，
+WinUI 3 / Fluent 2 风格的 C++20 声明式 UI 框架）绘制，HID 访问全部走
+[hidpp](https://github.com/sekzerd/hidpp)，构建系统为 xmake。
+
+## 功能
+
+- 枚举系统中所有 HID collection，下拉框里按 `VID:PID 产品名 [usagePage:usage] #接口号` 展示。
+- 手动重新加载，或按 VID / PID 过滤查找（十六进制，支持 `0x` 前缀）。
+- 设备信息：设备路径、VID、PID、产品名、制造商、接口号、bcdDevice、bcdHID、
+  usage、usage page、序列号、输入/输出/特性报告长度。
+- 数据收发：按 `0A 1B 2C` 形式发送输出报告；读取输入报告并以十六进制逐行追加；
+  支持「自动读取」后台轮询。
+- 出错时在窗口底部显示可关闭的 InfoBar（错误为红色，无设备等提示为黄色）。
+- 浅色/深色主题（首次运行跟随系统深色设置）、中英文界面，均写入配置文件。
+- `--dump-devices`：命令行列出所有 HID collection 后退出，便于排查枚举问题。
+
+## 构建
+
+依赖：
+
+- Windows 10/11 x64
+- Visual Studio 2026（MSVC v14.5x）与 Windows SDK
+- xmake 2.9+
+- git（首次构建时拉取第三方源码）
+
+```sh
+python scripts/fetch-deps.py   # 首次构建前：拉取第三方源码
+xmake                          # 配置并编译（Release）
+xmake run                      # 运行
+xmake f -m debug               # 切换到 Debug
+```
+
+`scripts/fetch-deps.py` 会把 `KerneTile v2.7.0` 与 `hidpp v1.0.0` 克隆到
+`build/third_party/`，并在每个目录写入 `.fetched-ref`；版本未变时重复执行是空操作，
+版本变了会重新克隆。第三方源码**不进入本仓库**（`.gitignore` 忽略了 `build/`），
+xmake 在源码缺失时会直接提示先运行该脚本。
+
+产物：`build/bin/hid_deviceinfo.exe`。使用静态 CRT，无 VC++ 运行库依赖。
 
 ## 目录结构
 
 ```
-hid_deviceinfo.pro         qmake 入口（subdirs）
-build.py                   构建脚本（qmake + MSVC + 静态 Qt）
-src/
-  hid/                     HIDControl 静态库
-    device/                设备抽象层：HidDevice / HidEnumerator / HidTypes
-    legacy/                旧版命令、配置与工具类（保留兼容）
-    third_party/hidapi/    内置 hidapi 实现
-  app/                     QML 应用
-    main.cpp               程序入口，注册 QML 单例
-    AppConfig.*            配置持久化（QSettings）
-    HidBackend.*           QML <-> 设备层门面
-    DeviceListModel.*      设备列表模型
-    qml/main.qml           界面
-    qml/theme/Theme.qml    Fluent 2 设计令牌（浅色/深色色阶、字体、圆角、间距）
-    qml/Fluent*.qml        Fluent 2 组件（按钮、输入框、卡片、下拉框等）
-    qml/ThemeToggle.qml    浅色/深色主题切换按钮
-    qml/LanguageToggle.qml 中英文切换按钮
-  translations/
-    hid_deviceinfo_zh_CN.ts 中文翻译源文件（构建时编译并嵌入）
+xmake.lua                 构建脚本
+scripts/fetch-deps.py     从 GitHub 拉取第三方源码到 build/third_party
+resources/i18n/en.txt     英文界面文案
+resources/i18n/zh.txt     中文界面文案（UTF-8）
+src/main.cpp              入口：窗口、--dump-devices、资源初始化
+src/hid/hidpp_bridge.h    HID 抽象层对外接口（纯 POD + 状态码）
+src/hid/hidpp_bridge.cpp  hidpp 的异常边界，唯一开启 C++ 异常的 TU
+src/app/app.h/.cpp        应用状态与行为：枚举、打开设备、读写、主题、语言
+src/app/app_config.h/.cpp 配置持久化（INI）
+src/app/i18n.h/.cpp       从 RCDATA 资源加载文案表
+src/app/ui.h
+src/app/ui_main.cpp       KTUI 控件树
+src/app/app.rc            图标、版本信息、内嵌 i18n 文本
+src/app/icon.ico
 ```
 
-## 构建
+## 实现要点
 
-环境要求：
+**异常边界。** hidpp 用 `hidpp::error` 抛异常表示超时与失败，而 KTUI 要求零异常
+（`/EHs-c-`、`_HAS_EXCEPTIONS=0`）。因此 `hidpp_bridge` 是唯一开启异常的翻译单元，
+对外只暴露结构体与 `ok / timeout / error` 状态码，UI 层不出现 `try`/`catch`。
 
-- Windows + Visual Studio C++ 工具链
-- Qt 5.14.2 静态 x86 MSVC 版本（默认路径
-  `D:\SDK\Qt\toolchain\qt_5.14.2_static_x86_MSVC2026`）
-- Python 3.7+
+编译期所有目标统一使用 `_HAS_EXCEPTIONS=0` 与 `_HAS_STATIC_RTTI=0`：MSVC 的标准库
+异常类在两种配置下布局不同，混用会让跨 TU 传递的 `std::system_error` 变成垃圾值。
 
-```bat
-python build.py               :: Release
-python build.py --clean       :: 清理 build/ 与 output/ 后重新构建
-python build.py --jobs 8      :: 并行编译
-python build.py --run         :: 构建并运行
-```
+**读取。** 手动读取在 UI 线程以 50 ms 超时调用；「自动读取」起一个后台线程，以
+100 ms 超时循环读取，读到数据通过 `Dispatcher::post_task` 回投 UI 线程追加文本，
+设备被关闭或出错时线程自行退出。
 
-> 当前安装的 Qt 为 release-only 静态版本，不含 Qt5Cored.lib，因此 Debug
-> 版本无法链接；`--debug` 会给出明确提示。
+**界面重建。** 设备列表、语言、主题变化时 `App::rebuild()` 会重建整棵控件树
+（延迟到事件处理之后，避免在控件回调里销毁自身）。用户输入与设备信息存在
+`ktui::Property` 中，控件树重建不会丢状态。
 
-可选参数：
-
-| 参数         | 说明                                                |
-| ------------ | --------------------------------------------------- |
-| `--qt <dir>` | Qt 安装目录（也可使用环境变量 `QT_DIR`）            |
-| `--vs <dir>` | Visual Studio 安装目录（也可使用环境变量 `VS_DIR`） |
-| `--arch x86` | MSVC 目标架构，默认 `x86`                           |
-
-产物位置：
-
-- 所有中间文件：`build/<config>/`
-- 可执行文件：`output/hid_deviceinfo.exe`（Debug 为 `hid_deviceinfo_d.exe`）
-- 静态库：`output/lib/HidControl.lib`（Debug 为 `HidControl_d.lib`）
-
-由于使用静态 Qt，可执行文件不依赖 Qt DLL，可直接分发。
-
-## 界面设计
-
-界面按 Fluent 2 Design System 实现：
-
-- 设计令牌集中在 `src/app/qml/theme/Theme.qml`，同时提供浅色与深色两套
-  色彩令牌（品牌色、中性背景/前景/描边色阶、成功/危险色）。
-- 全局字体为微软雅黑（`Microsoft YaHei`），采用紧凑字号（正文 12px、
-  卡片标题 13px、页面标题 18px）；十六进制数据与设备路径使用 `Consolas`
-  等宽字体。
-- 控件组件：`FluentButton`（primary/secondary/subtle）、`FluentTextField`、
-  `FluentTextArea`、`FluentComboBox`、`FluentCheckBox`、`FluentCard`、
-  `FluentBadge`、`ThemeToggle`。
-- 控件高度 28px，输入控件聚焦时显示 2px 品牌色底边，悬停时显示 1px
-  中性色底边；卡片使用 8px 圆角、1px 描边和轻微投影。
-- 窗口默认且最小尺寸为 800×600（可放大），内容超出时页面可滚动。
-
-### 多语言
-
-- 界面文案统一通过 `qsTr()`（QML）与 `tr()`（C++）标记，**源语言为英文，
-  默认即显示英文**；中文翻译存于 `translations/hid_deviceinfo_zh_CN.ts`。
-- 构建时由 qmake 自动调用 `lrelease` 编译 `.ts`，并通过
-  `embed_translations` 把 `.qm` 嵌入资源系统（`:/i18n/`），因此发布的可执行
-  文件仍然不依赖外部语言文件。
-- 右上角主题按钮旁的语言按钮显示将要切换到的语言（英文界面显示“中”，中文
-  界面显示“EN”）；切换后通过 `QQmlEngine::retranslate()` 即时生效，无需重启。
-- 选择写入配置文件的 `language` 键（`en` / `zh`），默认 `en`。
-- 修改文案后重新提取翻译：
-
-  ```bat
-  lupdate src/app/app.pro -ts translations/hid_deviceinfo_zh_CN.ts
-  ```
-
-  然后用 Qt Linguist（或直接编辑 `.ts`）补充翻译，重新构建即可。
-
-### 渲染与动画
-
-- QML 场景图固定走 GPU（OpenGL）渲染：`main.cpp` 在加载界面前调用
-  `QQuickWindow::setSceneGraphBackend(QSGRendererInterface::OpenGL)`，避免静态
-  Qt 构建在未解析到硬件后端时静默回退到软件光栅化；同时把
-  `QSG_RENDER_LOOP` 固定为 `threaded`，让动画在 GUI 线程轮询 HID 数据时仍然
-  保持流畅。
-- 卡片投影使用 `DropShadow { cached: true }`，模糊结果缓存在 GPU 纹理中，
-  只在卡片尺寸或主题变化时重新计算。
-- 图标全部由场景图图元绘制：下拉框箭头由两块旋转矩形拼成，不再使用 CPU
-  光栅化的 Canvas；主题切换按钮的 Canvas 图标只绘制一次，之后作为纹理参与
-  旋转动画。
-- 动效：页头与卡片错峰淡入上移、按钮悬停/按下的配色与缩放过渡、输入框聚焦
-  时下划线展开、下拉弹层淡入缩放、错误提示从底部滑入、连接状态指示点呼吸、
-  主题图标旋转，切换浅色/深色时颜色平滑过渡。
-
-### 主题
-
-- 首次运行跟随 Windows 的“应用模式”（深色/浅色）。
-- 点击右上角的太阳/月亮按钮即可切换，选择会保存到配置文件中。
-- 深色模式下同时通过 DWM 接口将 Windows 原生标题栏切换为深色。
-
-### 诊断
-
-```bat
-output\hid_deviceinfo.exe --dump-devices
-```
-
-以命令行模式列出当前能打开的 HID 设备（VID:PID、接口号、名称、路径），
-便于排查设备枚举问题。
+**文案。** `resources/i18n/*.txt` 由资源编译器以 RCDATA 嵌入，运行时按
+`key=value` 解析；缺少的键回退到英文表，因此可先只翻译一部分。
 
 ## 配置
 
-配置保存在 `QStandardPaths::AppConfigLocation` 指向的 `config.ini`，
-首次运行时会自动兼容读取旧版的 `~/sino_timesync.ini`。
-其中 `dark_mode` 保存主题选择。
+`%LOCALAPPDATA%\hid-deviceinfo\config.ini`，键与原 Qt 版本一致：
+
+```ini
+vid=0x258A
+pid=0x0138
+write_buffer=01 02 0A
+read_buffer=
+dark_mode=true
+language=zh
+```
+
+首次运行若不存在该文件，会尝试读取旧版的 `~/sino_timesync.ini`。
+
+## 诊断
+
+```bat
+build\bin\hid_deviceinfo.exe --dump-devices
+```
+
+以 `VID:PID  iface=接口号  产品名  设备路径` 的格式列出所有 HID collection。
+该程序是 GUI 子系统，命令会自动附加到调用它的控制台。
+
+## 许可
+
+MIT。第三方库遵循各自许可：KerneTile（MIT）、hidpp（BSD-3-Clause）。

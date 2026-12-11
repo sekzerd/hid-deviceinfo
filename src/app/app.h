@@ -1,0 +1,118 @@
+// Application state and behaviour: everything the KTUI view binds to.
+//
+// The view is rebuilt from scratch whenever the device list, the language or
+// the theme changes; the values the user typed and everything the selected
+// device reports live in the Property objects below, which outlive every
+// widget tree.
+#ifndef APP_H
+#define APP_H
+
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <ktui/ktui.hpp>
+
+#include "app/app_config.h"
+#include "app/i18n.h"
+#include "hid/hidpp_bridge.h"
+
+namespace ktui {
+class Window;
+}
+
+class App {
+public:
+    App(ktui::Application& ui, std::shared_ptr<ktui::Window> window);
+    ~App();
+
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+
+    // Loads the configuration, applies the theme and performs the first
+    // device enumeration.
+    void start();
+    // Stops background work and persists the configuration.
+    void shutdown();
+
+    // ---- actions wired to widgets ------------------------------------------
+    void refresh(bool by_vid_pid);
+    void select_row(int row);
+    void send_hex();
+    void read_once();
+    void set_auto_read(bool enabled);
+    void toggle_theme();
+    void toggle_language();
+    void clear_error();
+
+    // ---- read-only state used while building the view ----------------------
+    [[nodiscard]] const i18n::Strings& strings() const;
+    [[nodiscard]] bool chinese() const;
+    [[nodiscard]] const std::vector<std::string>& device_labels() const { return labels_; }
+    [[nodiscard]] int selected_row() const { return selected_row_; }
+    [[nodiscard]] bool error_is_warning() const { return error_is_warning_; }
+
+    // ---- bound properties ---------------------------------------------------
+    ktui::Property<std::string> path_text;
+    ktui::Property<std::string> product_text;
+    ktui::Property<std::string> manufacturer_text;
+    ktui::Property<std::string> serial_text;
+    ktui::Property<std::string> vid_hex;
+    ktui::Property<std::string> pid_hex;
+    ktui::Property<std::string> interface_text;
+    ktui::Property<std::string> release_text;
+    ktui::Property<std::string> version_text;
+    ktui::Property<std::string> usage_text;
+    ktui::Property<std::string> usage_page_text;
+    ktui::Property<std::string> report_lengths_text;
+    ktui::Property<std::string> status_text;
+    ktui::Property<ktui::Color> status_color;
+    ktui::Property<std::string> vid_input;
+    ktui::Property<std::string> pid_input;
+    ktui::Property<std::string> write_buffer;
+    ktui::Property<std::string> read_buffer;
+    ktui::Property<bool> auto_read;
+    ktui::Property<std::string> error;
+
+private:
+    void rebuild();
+    void schedule_rebuild();
+    void apply_window_title();
+
+    bool enumerate(bool by_vid_pid);
+    void open_row(int row);
+    void close_device();
+    void apply_device_info(const hidpp_bridge::CollectionInfo& info);
+    void clear_device_info();
+
+    void fail(std::string message, bool warning = false);
+
+    void start_worker();
+    void stop_worker();
+    void append_read(const std::string& hex);
+
+    [[nodiscard]] bool has_device() const { return open_index_.load() >= 0; }
+
+    ktui::Application& ui_;
+    std::shared_ptr<ktui::Window> window_;
+    AppConfig config_;
+    hidpp_bridge::Library library_;
+    std::vector<hidpp_bridge::CollectionInfo> collections_;
+    std::vector<std::string> labels_;
+    std::vector<std::size_t> rows_;
+    int selected_row_{-1};
+    std::atomic<long long> open_index_{-1};
+    std::atomic<bool> worker_stop_{false};
+    std::thread worker_;
+    std::mutex io_mutex_;
+    bool started_{false};
+    bool shutting_down_{false};
+    bool error_is_warning_{false};
+    std::atomic<bool> rebuild_pending_{false};
+};
+
+#endif // APP_H
