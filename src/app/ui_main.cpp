@@ -478,22 +478,24 @@ WidgetPtr build(App& app) {
     const Palette p = palette(Application::instance().current_theme().is_dark);
 
     // ---------------------------------------------------------------- header
+    // Compact title block: the header is chrome above the cards, so the page
+    // spends its height on the device and transfer content instead.
     std::vector<WidgetPtr> header{
         // The application icon itself, straight from the .ico resource.
         app_icon() ? WidgetPtr(Image(app_icon())
-                                   .width(36.0f)
-                                   .height(36.0f)
+                                   .width(30.0f)
+                                   .height(30.0f)
                                    .stretch(ImageStretch::Uniform))
-                   : WidgetPtr(Box{icon(kIconChip, 16.0f, p.on_primary)}
+                   : WidgetPtr(Box{icon(kIconChip, 14.0f, p.on_primary)}
                                    .alignment(Alignment::center())
-                                   .size(36.0f, 36.0f)
-                                   .corner_radius(8.0f)
+                                   .size(30.0f, 30.0f)
+                                   .corner_radius(7.0f)
                                    .background_color(p.primary)),
         VStack{
-            label(s.app_title, 24.0f, p.text),
-            label(s.app_subtitle, 14.0f, p.muted),
+            label(s.app_title, 20.0f, p.text),
+            label(s.app_subtitle, 12.0f, p.muted),
         }
-            .spacing(4.0f)
+            .spacing(2.0f)
             .align_items(AlignItems::FlexStart),
         Spacer(),
         // Connection pill: dot + state on a rounded card-coloured capsule.
