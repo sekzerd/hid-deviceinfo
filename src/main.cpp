@@ -82,11 +82,12 @@ int main(int argc, char** argv) {
 
     ktui::WindowDesc desc;
     desc.title = "HID Device Info";
-    // Initial window: 1474x995 physical pixels on this 150% scaled display, so
-    // 982.7x663.3 DIP of client area (WindowDesc sizes are in DIP).
+    // Initial window: 1474x1112 physical pixels on this 150% scaled display, so
+    // 982.7x741.3 DIP of client area (WindowDesc sizes are in DIP). The height grew
+    // with the timestamped send/receive lists of the transfer card.
     constexpr float kPhysicalScale = 1.5f;
-    desc.size = {1474.0f / kPhysicalScale, 995.0f / kPhysicalScale};
-    desc.min_size = {1474.0f / kPhysicalScale, 995.0f / kPhysicalScale};
+    desc.size = {1474.0f / kPhysicalScale, 1112.0f / kPhysicalScale};
+    desc.min_size = {1474.0f / kPhysicalScale, 1112.0f / kPhysicalScale};
 
     auto window = app.create_window(desc);
     if (!window) {

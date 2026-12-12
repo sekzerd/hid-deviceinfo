@@ -40,14 +40,24 @@ constexpr float kRowGap = 12.0f;         // controls sharing one row
 constexpr float kGridColumnGap = 20.0f;  // detail grid columns
 constexpr float kGridRowGap = 6.0f;     // detail grid rows
 
-// Everything on the page except the two payload boxes: page padding, header
-// block, the three cards' chrome, the four gaps and the status bar. Measured
-// from the running window; the payload boxes get whatever height is left so the
-// page fills the window exactly at any height.
-constexpr float kPayloadHeight = 88.0f;
-// Whole card: padding + header row + gap + column header + gap + payload + gap + footer row.
-constexpr float kTransferCardHeight = 2 * kCardPadding + 24.0f + kInnerGap + 22.0f +
-                                      kInnerGap + kPayloadHeight + kInnerGap + 36.0f;
+// Everything on the page except the transfer card: page padding, header block,
+// the two information cards, the card gaps and the status bar. Measured from the
+// running window; the transfer card closes the page exactly at any height.
+//
+// The transfer card is a header (title + save) over two columns. The send column
+// stacks its input above a short history; the receive column spends that room on
+// its log instead, so both footers sit on the same line.
+constexpr float kTransferGap = 8.0f;      // rows inside a transfer column
+constexpr float kFieldRowHeight = 22.0f;  // 14 px caption row
+constexpr float kLogRowHeight = 22.0f;    // one log entry
+constexpr float kSendInputHeight = 56.0f;
+constexpr float kSendLogHeight = 110.0f;
+constexpr float kReceiveLogHeight = 174.0f;
+constexpr float kTransferHeaderHeight = 30.0f;
+constexpr float kTransferColumnHeight = kFieldRowHeight + kSendInputHeight + 36.0f +
+                                        kSendLogHeight + 3.0f * kTransferGap;
+constexpr float kTransferCardHeight =
+    2.0f * kCardPadding + kTransferHeaderHeight + kInnerGap + kTransferColumnHeight;
 
 Color rgb(unsigned value) {
     return Color{static_cast<float>((value >> 16) & 0xFFu) / 255.0f,
@@ -186,6 +196,9 @@ constexpr const char* kIconDownload = "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4
 constexpr const char* kIconTrash =
     "M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"
     "M10 11v6M14 11v6";
+constexpr const char* kIconSave =
+    "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"
+    "M17 21v-8H7v8M7 3v5h8";
 constexpr const char* kIconMoon = "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z";
 constexpr const char* kIconSun =
     "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42"
@@ -332,6 +345,78 @@ WidgetPtr action_button(const char* icon_path, const std::string& text, const Pa
         button.border_color(p.border).border_width(1.0f);
     }
     return button;
+}
+
+// ------------------------------------------------------------- transfer logs
+
+// The stock virtual list style paints a card surface with a 6 px radius; the log
+// wants the inset tone and the 8 px radius of the design's text box.
+class LogListStyle : public FluentVirtualListStyle {
+public:
+    LogListStyle(Color fill, Color stroke) : fill_(fill), stroke_(stroke) {}
+
+    void paint_container(PaintContext& ctx, const Rect& bounds, const VirtualListStyleConfig&,
+                         const Theme&) override {
+        ctx.draw_rect(bounds, fill_, 8.0f, 0.0f);
+        ctx.draw_rect(bounds, stroke_, 8.0f, 1.0f);
+    }
+
+    [[nodiscard]] float row_left_inset() const noexcept override { return 12.0f; }
+    // Leaves room for the overlay scrollbar of the list.
+    [[nodiscard]] float row_horizontal_reserve() const noexcept override { return 24.0f; }
+
+private:
+    Color fill_;
+    Color stroke_;
+};
+
+// One row of a log: timestamp, payload, byte count. Built on demand by the
+// virtual list, so only the visible rows exist as widgets.
+WidgetPtr log_row(std::size_t index, const TransferEntry& entry, const Palette& p) {
+    (void)index;
+    WidgetPtr hex = TextBlock(entry.hex)
+                        .font_family(kMono)
+                        .font_size(12.0f)
+                        .color(p.text)
+                        .max_lines(1)
+                        .overflow(TextOverflow::Ellipsis)
+                        .is_text_selection_enabled(true);
+    return Box{HStack{
+                   Box{label(entry.time, 11.0f, p.muted)}.width(76.0f),
+                   Flexible{std::move(hex)}.flex_shrink(1.0f),
+                   Spacer(),
+                   label(std::to_string(entry.bytes) + " B", 11.0f, p.muted),
+               }
+                   .spacing(10.0f)
+                   .align_items(AlignItems::Center)}
+        .alignment(Alignment::center())
+        .padding(0.0f, 10.0f);
+}
+
+// Log area of one direction. An empty log is a placeholder box; otherwise the
+// list is bound to the observable list and appends only redraw their own row.
+WidgetPtr log_panel(App& app, ObservableList<TransferEntry>& log, const std::string& empty_text,
+                    float height, const Palette& p) {
+    if (log.empty()) {
+        return Box{label(empty_text, 12.0f, p.muted)}
+            .alignment(Alignment::center())
+            .height(height)
+            .corner_radius(8.0f)
+            .background_color(p.inset)
+            .border(p.border, 1.0f);
+    }
+
+    const Palette colours = p;
+    return VirtualList{}
+        .item_height(kLogRowHeight)
+        .height(height)
+        .overscan(4)
+        .feather(false)
+        .rubber_band(false)
+        .style(LogListStyle{colours.inset, colours.border})
+        .bind_items(log, [colours](std::size_t index, const TransferEntry& entry) {
+            return log_row(index, entry, colours);
+        });
 }
 
 } // namespace
@@ -576,11 +661,6 @@ WidgetPtr build(App& app) {
         p);
 
     // --------------------------------------------------------- data transfer
-    // The two log boxes take up whatever the rest of the page does not need, so
-    // the layout ends exactly at the bottom of the window at 1474x995 and stays
-    // settled when the window is resized.
-    const float payload_height = kPayloadHeight;
-
     WidgetPtr send_column = VStack{
         HStack{label(s.send, 14.0f, p.text), Spacer(), label(s.send_hint, 12.0f, p.muted)}
             .spacing(12.0f)
@@ -589,10 +669,10 @@ WidgetPtr build(App& app) {
         // wrapped in a box of the target height to keep the page arithmetic exact.
         Box{TextArea()
                 .placeholder(s.send_placeholder)
-                .height(payload_height)
+                .height(kSendInputHeight)
                 .bind_two_way(app.write_buffer)
                 .on_change([&app](const std::string& value) { app.note_write_buffer(value); })}
-            .height(payload_height),
+            .height(kSendInputHeight),
         HStack{
             TextBlock("")
                 .font_family(kMono)
@@ -606,33 +686,19 @@ WidgetPtr build(App& app) {
         }
             .spacing(12.0f)
             .align_items(AlignItems::Center),
+        // Every report that reached the endpoint, newest first, with its time.
+        log_panel(app, app.sent_log(), s.send_log_empty, kSendLogHeight, p),
     }
-                               .spacing(kInnerGap)
+                               .spacing(kTransferGap)
                                .align_items(AlignItems::Stretch);
 
-    const bool log_empty = app.read_buffer.get().empty();
     WidgetPtr receive_column = VStack{
         HStack{label(s.receive, 14.0f, p.text), Spacer(), label(s.read_only, 12.0f, p.muted)}
             .spacing(12.0f)
             .align_items(AlignItems::Center),
-        Box{ScrollView{log_empty
-                           ? WidgetPtr(TextBlock(s.receive_placeholder)
-                                           .font_family(kMono)
-                                           .font_size(12.0f)
-                                           .color(p.muted)
-                                           .is_text_selection_enabled(true))
-                           : WidgetPtr(TextBlock("")
-                                           .font_family(kMono)
-                                           .font_size(12.0f)
-                                           .color(p.text)
-                                           .overflow(TextOverflow::Wrap)
-                                           .is_text_selection_enabled(true)
-                                           .bind(&RenderTextBlock::set_text, app.read_buffer))}}
-            .height(payload_height)
-            .corner_radius(8.0f)
-            .background_color(p.inset)
-            .border(p.border, 1.0f)
-            .padding(12.0f),
+        // Newest first: a virtualized list does not follow its tail on its own,
+        // so the newest report has to land at the top to stay visible.
+        log_panel(app, app.received_log(), s.receive_placeholder, kReceiveLogHeight, p),
         HStack{
             Checkbox(s.auto_read)
                 .font_size(12.0f)
@@ -655,18 +721,26 @@ WidgetPtr build(App& app) {
             .spacing(12.0f)
             .align_items(AlignItems::Center),
     }
-                                  .spacing(kInnerGap)
+                                  .spacing(kTransferGap)
                                   .align_items(AlignItems::Stretch);
 
+    // Save sits next to the card title: it exports both logs, so it belongs to
+    // the card rather than to one of the two columns.
     WidgetPtr transfer_card = card(
         VStack{
             card_header(section_title(s.data_transfer, p),
-                        TextBlock("")
-                            .font_size(11.0f)
-                            .color(p.muted)
-                            .max_lines(1)
-                            .is_text_selection_enabled(true)
-                            .bind(&RenderTextBlock::set_text, app.transfer_summary)),
+                        HStack{
+                            TextBlock("")
+                                .font_size(11.0f)
+                                .color(p.muted)
+                                .max_lines(1)
+                                .is_text_selection_enabled(true)
+                                .bind(&RenderTextBlock::set_text, app.transfer_summary),
+                            action_button(kIconSave, s.save, p, false, 28.0f,
+                                          [&app] { app.save_transfer_log(); }),
+                        }
+                            .spacing(12.0f)
+                            .align_items(AlignItems::Center)),
             HStack{
                 Flexible{std::move(send_column)}.flex_grow(1.0f),
                 Divider().vertical(true).thickness(1.0f).color(p.border),
@@ -708,8 +782,7 @@ WidgetPtr build(App& app) {
     const std::string message = app.error.get();
     if (!message.empty()) {
         body.push_back(InfoBar(message)
-                           .severity(app.error_is_warning() ? InfoBarSeverity::Warning
-                                                            : InfoBarSeverity::Error)
+                           .severity(static_cast<InfoBarSeverity>(app.notice_severity()))
                            .is_open(true)
                            .is_closable(true)
                            .on_close([&app] { app.clear_error(); }));

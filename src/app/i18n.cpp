@@ -113,6 +113,11 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(auto_read);
     HID_I18N_FIELD(read);
     HID_I18N_FIELD(clear);
+    HID_I18N_FIELD(save);
+    HID_I18N_FIELD(exported_at);
+    HID_I18N_FIELD(text_files);
+    HID_I18N_FIELD(saved_to);
+    HID_I18N_FIELD(send_log_empty);
     HID_I18N_FIELD(select_device);
     HID_I18N_FIELD(language_button);
     HID_I18N_FIELD(theme_light);
@@ -125,6 +130,8 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(err_empty_hex);
     HID_I18N_FIELD(err_write_failed);
     HID_I18N_FIELD(err_read_failed);
+    HID_I18N_FIELD(err_save_failed);
+    HID_I18N_FIELD(err_nothing_to_save);
 #undef HID_I18N_FIELD
 }
 

@@ -1,3 +1,8 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "app/app.h"
 
 #include "app/ui.h"
@@ -143,11 +148,82 @@ std::string local_time_hms() {
     return buffer;
 }
 
+// "12:04:31.123" stamps one log entry; milliseconds are what tell two reports
+// of a burst apart.
+std::string local_time_ms() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    const auto fraction =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+    std::tm local{};
+    localtime_s(&local, &seconds);
+    char buffer[24];
+    std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d.%03d", local.tm_hour, local.tm_min,
+                  local.tm_sec, static_cast<int>(fraction.count()));
+    return buffer;
+}
+
+// "20261212-113015" for the default file name of a saved log.
+std::string local_stamp() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char buffer[24];
+    std::snprintf(buffer, sizeof(buffer), "%04d%02d%02d-%02d%02d%02d", local.tm_year + 1900,
+                  local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
+    return buffer;
+}
+
+// "2026-12-12 11:30:15" for the header of a saved log.
+std::string local_date_time() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d", local.tm_year + 1900,
+                  local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
+    return buffer;
+}
+
+// UTF-8 file with a BOM, so Notepad and other Windows tools detect the encoding
+// of the Chinese section headers.
+bool write_utf8_file(const std::string& utf8_path, const std::string& text, std::string* error) {
+    const int wide_length =
+        MultiByteToWideChar(CP_UTF8, 0, utf8_path.c_str(), -1, nullptr, 0);
+    if (wide_length <= 0) {
+        *error = "invalid path";
+        return false;
+    }
+    std::wstring wide(static_cast<std::size_t>(wide_length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8_path.c_str(), -1, wide.data(), wide_length);
+
+    const HANDLE file = CreateFileW(wide.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        *error = "CreateFile failed: " + std::to_string(GetLastError());
+        return false;
+    }
+
+    std::string bytes = "\xEF\xBB\xBF";
+    bytes += text;
+    DWORD written = 0;
+    const bool ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written,
+                              nullptr) != 0 &&
+                    written == bytes.size();
+    CloseHandle(file);
+    if (!ok) {
+        *error = "WriteFile failed: " + std::to_string(GetLastError());
+    }
+    return ok;
+}
+
 std::string bytes_summary(std::size_t out, std::size_t in) {
     return "OUT " + std::to_string(out) + " B  ·  IN " + std::to_string(in) + " B";
 }
 
-constexpr std::size_t kMaxReadBuffer = 32 * 1024;
+// The logs are a rolling window: a long auto-read session must not grow
+// without bound.
+constexpr std::size_t kMaxLogEntries = 500;
 
 } // namespace
 
@@ -162,14 +238,13 @@ void App::start() {
     vid_input.set(config_.vid);
     pid_input.set(config_.pid);
     write_buffer.set(config_.write_buffer);
-    read_buffer.set(config_.read_buffer);
     auto_read.set(false);
 
     ui_.set_theme(ui::theme(config_.dark_mode));
 
     clear_device_info();
     error.set("");
-    error_is_warning_ = false;
+    notice_severity_ = 0;
 
     out_bytes_ = 0;
     in_bytes_ = 0;
@@ -207,7 +282,6 @@ void App::shutdown() {
     config_.vid = vid_input.get();
     config_.pid = pid_input.get();
     config_.write_buffer = write_buffer.get();
-    config_.read_buffer = read_buffer.get();
     config_.save();
 }
 
@@ -282,7 +356,7 @@ bool App::enumerate(bool by_vid_pid) {
     }
 
     error.set("");
-    error_is_warning_ = false;
+    notice_severity_ = 0;
     open_row(0);
     return true;
 }
@@ -312,7 +386,7 @@ void App::open_row(int row) {
     open_index_ = static_cast<long long>(index);
     selected_row_ = row;
     error.set("");
-    error_is_warning_ = false;
+    notice_severity_ = 0;
     apply_device_info(collections_[index]);
 
     if (auto_read.get()) {
@@ -380,14 +454,14 @@ void App::clear_device_info() {
 }
 
 void App::fail(std::string message, bool warning) {
-    error_is_warning_ = warning;
+    notice_severity_ = warning ? 2 : 3;
     error.set(std::move(message));
     schedule_rebuild();
 }
 
 void App::clear_error() {
     error.set("");
-    error_is_warning_ = false;
+    notice_severity_ = 0;
     schedule_rebuild();
 }
 
@@ -420,10 +494,19 @@ void App::send_hex() {
         return;
     }
 
-    out_bytes_ += bytes.size();
+    out_bytes_ += static_cast<std::size_t>(written);
     transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
+    // Log what actually left the endpoint, not what was typed: a short write is
+    // exactly the case the log has to make visible.
+    const std::size_t sent = static_cast<std::size_t>(written);
+    const std::size_t shown = sent < bytes.size() ? sent : bytes.size();
+    push_entry(sent_log_,
+               to_hex_string(std::vector<std::uint8_t>(bytes.begin(),
+                                                       bytes.begin() + static_cast<std::ptrdiff_t>(shown))),
+               shown);
 
     error.set("");
+    notice_severity_ = 0;
     schedule_rebuild();
 }
 
@@ -442,21 +525,21 @@ void App::read_once() {
     }
 
     if (status == hidpp_bridge::ReadStatus::ok && !report.empty()) {
-        append_read(to_hex_string(report));
+        append_read(to_hex_string(report), report.size());
     } else if (status == hidpp_bridge::ReadStatus::error) {
         fail(std::string(strings().err_read_failed) + ": " + err);
     }
 }
 
-// Drops everything the receive box has accumulated. The log box shows a
-// placeholder instead of the bound text while the buffer is empty, so the view
-// has to be rebuilt to swap the placeholder back in. The OUT/IN counters stay:
-// they report the traffic of the session, not the contents of the log.
+// Drops the receive history. The empty list is drawn as a placeholder instead of
+// a bound virtual list, so the view has to be rebuilt to swap it back in.
 void App::clear_read() {
-    if (read_buffer.get().empty()) {
+    if (recv_log_.empty()) {
         return;
     }
-    read_buffer.set(std::string());
+    recv_log_.clear();
+    in_bytes_ = 0;
+    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
     schedule_rebuild();
 }
 
@@ -498,9 +581,10 @@ void App::start_worker() {
             if (status == hidpp_bridge::ReadStatus::ok) {
                 if (!report.empty()) {
                     const std::string hex = to_hex_string(report);
-                    ui_.dispatcher().post_task([this, hex] {
+                    const std::size_t bytes = report.size();
+                    ui_.dispatcher().post_task([this, hex, bytes] {
                         if (!shutting_down_) {
-                            append_read(hex);
+                            append_read(hex, bytes);
                         }
                     });
                 }
@@ -530,32 +614,87 @@ void App::stop_worker() {
     }
 }
 
-void App::append_read(const std::string& hex) {
+void App::push_entry(ktui::ObservableList<TransferEntry>& log, const std::string& hex,
+                     std::size_t bytes) {
     if (hex.empty()) {
         return;
     }
-    in_bytes_ += (hex.size() + 1) / 3;
-    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
-    std::string text = read_buffer.get();
-    // While the log is empty the box holds a bound text block that only exists
-    // once the buffer went from empty to non-empty, so the first report of a
-    // session needs the view rebuilt to show up at all.
-    const bool was_empty = text.empty();
-    if (!text.empty()) {
-        text.push_back('\n');
+    // Newest first: the tail of the list is where rows fall off the cap.
+    const bool was_empty = log.empty();
+    log.insert(0, TransferEntry{local_time_ms(), hex, bytes});
+    while (log.size() > kMaxLogEntries) {
+        log.erase(log.size() - 1);
     }
-    text += hex;
-    if (text.size() > kMaxReadBuffer) {
-        text.erase(0, text.size() - kMaxReadBuffer);
-        const std::size_t line = text.find('\n');
-        if (line != std::string::npos) {
-            text.erase(0, line + 1);
-        }
-    }
-    read_buffer.set(text);
+    // An empty log is drawn as a placeholder rather than a bound virtual list,
+    // so the very first entry has to rebuild the view to appear at all.
     if (was_empty) {
         schedule_rebuild();
     }
+}
+
+void App::append_read(const std::string& hex, std::size_t bytes) {
+    if (hex.empty()) {
+        return;
+    }
+    in_bytes_ += bytes;
+    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
+    push_entry(recv_log_, hex, bytes);
+}
+
+// <timestamp>  <hex bytes>, one line per report, oldest first so the file reads
+// chronologically even though the on-screen lists are newest first.
+void App::save_transfer_log() {
+    if (sent_log_.empty() && recv_log_.empty()) {
+        fail(strings().err_nothing_to_save, true);
+        return;
+    }
+
+    ktui::FileDialogOptions options;
+    options.kind = ktui::FileDialogKind::SaveFile;
+    options.title = strings().save;
+    options.default_name = "hid-log-" + local_stamp() + ".txt";
+    options.filters.push_back(ktui::FileFilter{strings().text_files, "*.txt"});
+
+    const ktui::FileDialogResult result = ktui::FileDialog::show_sync(options);
+    if (!result.accepted) {
+        return;
+    }
+
+    std::string err;
+    if (!write_log_file(result.first_path(), &err)) {
+        fail(std::string(strings().err_save_failed) + ": " + err);
+        return;
+    }
+
+    error.set(std::string(strings().saved_to) + " " + result.first_path());
+    notice_severity_ = 1;
+    schedule_rebuild();
+}
+
+bool App::write_log_file(const std::string& path, std::string* error) {
+    const i18n::Strings& s = strings();
+
+    std::string text;
+    text += "# " + std::string(s.app_title) + " · " + std::string(s.data_transfer) + "\n";
+    text += "# " + std::string(s.version_label) + "\n";
+    text += std::string(s.device_path) + ": " + path_text.get() + "\n";
+    text += std::string(s.exported_at) + ": " + local_date_time() + "\n\n";
+
+    const auto write_section = [&text](const std::string& title,
+                                       const ktui::ObservableList<TransferEntry>& log) {
+        text += "[" + title + "] " + std::to_string(log.size()) + "\n";
+        // The list is newest first; a file is read top-down, so walk it backwards.
+        for (std::size_t i = log.size(); i > 0; --i) {
+            const TransferEntry& entry = log[i - 1];
+            text += entry.time + "  " + entry.hex + "\n";
+        }
+        text += "\n";
+    };
+
+    write_section(s.send, sent_log_);
+    write_section(s.receive, recv_log_);
+
+    return write_utf8_file(path, text, error);
 }
 
 void App::toggle_theme() {

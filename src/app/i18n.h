@@ -44,6 +44,11 @@ struct Strings {
     std::string auto_read;
     std::string read;
     std::string clear;
+    std::string save;
+    std::string exported_at;
+    std::string text_files;
+    std::string saved_to;
+    std::string send_log_empty;
     std::string select_device;
     std::string language_button;
     std::string theme_light;
@@ -56,6 +61,8 @@ struct Strings {
     std::string err_empty_hex;
     std::string err_write_failed;
     std::string err_read_failed;
+    std::string err_save_failed;
+    std::string err_nothing_to_save;
 };
 
 // `chinese` selects the zh table, anything else the English one. Both tables

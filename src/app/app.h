@@ -25,6 +25,16 @@ namespace ktui {
 class Window;
 }
 
+// One row of the send/receive logs: when a report crossed the wire and what it
+// carried. The lists are newest first, so the latest report is always on screen
+// without scrolling the virtual list (a virtualized list does not follow its
+// tail by itself).
+struct TransferEntry {
+    std::string time;   // "10:32:41.123", local time with milliseconds
+    std::string hex;    // "55 65 01"
+    std::size_t bytes{0};
+};
+
 class App {
 public:
     App(ktui::Application& ui, std::shared_ptr<ktui::Window> window);
@@ -45,6 +55,8 @@ public:
     void send_hex();
     void read_once();
     void clear_read();
+    // Writes both logs to a text file chosen in a save dialog.
+    void save_transfer_log();
     void set_auto_read(bool enabled);
     void toggle_theme();
     void toggle_language();
@@ -61,7 +73,10 @@ public:
     [[nodiscard]] bool chinese() const;
     [[nodiscard]] const std::vector<std::string>& device_labels() const { return labels_; }
     [[nodiscard]] int selected_row() const { return selected_row_; }
-    [[nodiscard]] bool error_is_warning() const { return error_is_warning_; }
+    // 0 = no notice, 1 = success, 2 = warning, 3 = error (InfoBarSeverity).
+    [[nodiscard]] int notice_severity() const { return notice_severity_; }
+    [[nodiscard]] ktui::ObservableList<TransferEntry>& sent_log() { return sent_log_; }
+    [[nodiscard]] ktui::ObservableList<TransferEntry>& received_log() { return recv_log_; }
 
     // ---- bound properties ---------------------------------------------------
     ktui::Property<std::string> path_text;
@@ -85,7 +100,6 @@ public:
     ktui::Property<std::string> vid_input;
     ktui::Property<std::string> pid_input;
     ktui::Property<std::string> write_buffer;
-    ktui::Property<std::string> read_buffer;
     ktui::Property<bool> auto_read;
     ktui::Property<std::string> error;
 
@@ -104,7 +118,11 @@ private:
 
     void start_worker();
     void stop_worker();
-    void append_read(const std::string& hex);
+    // Prepends one entry to a log (newest first) and drops the oldest beyond the cap.
+    void push_entry(ktui::ObservableList<TransferEntry>& log, const std::string& hex,
+                    std::size_t bytes);
+    void append_read(const std::string& hex, std::size_t bytes);
+    bool write_log_file(const std::string& path, std::string* error);
 
     [[nodiscard]] bool has_device() const { return open_index_.load() >= 0; }
 
@@ -115,6 +133,10 @@ private:
     std::vector<hidpp_bridge::CollectionInfo> collections_;
     std::vector<std::string> labels_;
     std::vector<std::size_t> rows_;
+    // Transfer history, newest first; the view binds these directly through
+    // ObservableList so a new report only redraws its own row.
+    ktui::ObservableList<TransferEntry> sent_log_;
+    ktui::ObservableList<TransferEntry> recv_log_;
     int selected_row_{-1};
     std::atomic<long long> open_index_{-1};
     std::atomic<bool> worker_stop_{false};
@@ -122,7 +144,7 @@ private:
     std::mutex io_mutex_;
     bool started_{false};
     bool shutting_down_{false};
-    bool error_is_warning_{false};
+    int notice_severity_{0};
     std::atomic<bool> rebuild_pending_{false};
     float last_resize_height_{0.0f};
     std::size_t out_bytes_{0};
