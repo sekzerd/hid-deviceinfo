@@ -1,17 +1,20 @@
 # Release pipeline, triggered by a version tag.
 #
-#   git tag v0.2.0 && git push origin v0.2.0
+#   git tag v0.2.2 && git push origin v0.2.2
 #
-# Only vX.Y.Z tags (e.g. v0.2.0) start it; any other tag does not even create a
-# run. The build runs on a self-hosted runner (the remote build server): the
-# repository only carries code, while the toolchain and the third party checkouts
-# stay on that machine. It must be registered as a self-hosted runner with the
-# windows/x64 labels (see runs-on below).
+# Only vX.Y.Z tags (e.g. v0.2.2) start it; any other tag does not even create a
+# run. The build runs on a GitHub-hosted Windows runner by default, so nothing
+# has to be installed or kept running locally. To build on a machine of your own
+# instead, register it as a self-hosted runner and set the repository variable
+# RUNNER_LABELS (Settings -> Secrets and variables -> Actions -> Variables) to a
+# JSON array of its labels, e.g. ["self-hosted","windows","x64"]. A job that sits
+# in "queued" with no steps means no runner matched those labels.
 #
 # Artifacts:
-#   hid-deviceinfo-v0.2.0-win64.zip   exe + README, version in the file name
-#   hid-deviceinfo-v0.2.0-win64.exe   single file build, for direct use
+#   hid-deviceinfo-v0.2.2-win64.zip   exe + both READMEs, version in the file name
+#   hid-deviceinfo-v0.2.2-win64.exe   single file build, for direct use
 #   latest.yml                        version + sha512/sha256/size, easy to verify
+#   SHA256SUMS.txt                    checksums of the files above
 name: release
 
 on:
@@ -23,21 +26,19 @@ on:
   # NOT fire a push event, so publishing the release is the other way in.
   release:
     types: [published]
-  # Re-run by hand on an existing tag (Actions page -> Run workflow; leave the
-  # tag empty to use the current ref, which then has to be a tag).
+  # Re-run by hand on an existing tag (Actions page -> Run workflow).
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag, e.g. v0.2.0 (empty = use the current ref)"
-        required: false
-        default: ""
+        description: "Existing tag to build and publish, e.g. v0.2.2"
+        required: true
 
 permissions:
   contents: write
 
 # Queue repeats of the same tag instead of creating two releases at once.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -46,21 +47,17 @@ env:
 
 jobs:
   build:
-    # Remote build server: a self-hosted runner on the Windows box that has the
-    # MSVC toolchain, git and python.
-    # Set the repository variable RUNNER_LABELS (Settings -> Variables) to a JSON
-    # array such as ["self-hosted","hid-build"] if the machine was registered with
-    # custom labels; otherwise the default labels of a Windows runner are used.
-    # A job left in "queued" with no steps means no runner matched these labels.
-    runs-on: ${{ vars.RUNNER_LABELS != '' && fromJSON(vars.RUNNER_LABELS) || fromJSON('["self-hosted", "windows", "x64"]') }}
-    timeout-minutes: 40
+    # GitHub-hosted Windows runner by default; RUNNER_LABELS switches to a
+    # self-hosted machine without touching this file.
+    runs-on: ${{ vars.RUNNER_LABELS && fromJSON(vars.RUNNER_LABELS) || 'windows-2022' }}
+    timeout-minutes: 45
 
     steps:
       - name: Runner info
         shell: bash
         run: |
-          echo "event: $GITHUB_EVENT_NAME"
-          echo "ref:   $GITHUB_REF ($GITHUB_REF_TYPE)"
+          echo "event:  $GITHUB_EVENT_NAME"
+          echo "ref:    $GITHUB_REF ($GITHUB_REF_TYPE)"
           echo "runner: $RUNNER_NAME / $RUNNER_OS / $RUNNER_ARCH"
 
       - name: Checkout
@@ -71,7 +68,7 @@ jobs:
           # was typed in, so the package matches the commit the tag points at.
           ref: ${{ inputs.tag || github.ref }}
 
-      # tag v0.2.0 -> VERSION=0.2.0; anything else fails right here.
+      # tag v0.2.2 -> VERSION=0.2.2; anything else fails right here.
       - name: Resolve version from tag
         id: version
         shell: bash
@@ -79,7 +76,7 @@ jobs:
           set -euo pipefail
           tag="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
           if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::tag '$tag' is not in vX.Y.Z form (e.g. v0.2.0)"
+            echo "::error::tag '$tag' is not in vX.Y.Z form (e.g. v0.2.2)"
             exit 1
           fi
           version="${tag#v}"
@@ -87,9 +84,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "version: $version"
 
-      # The version goes into xmake.lua and into the version_label shown by the
-      # UI, so the exe reports the same version as the release (the i18n strings
-      # are embedded by the resource compiler, they must change before building).
+      # The version goes into xmake.lua (project version), the version resource
+      # of the exe (app.rc) and the version_label shown by the UI, so the binary
+      # reports the same version as the release. The resource compiler embeds
+      # app.rc and the i18n tables, so this has to happen before the build.
       # Note: keep run blocks pure ASCII - a BOM-less UTF-8 .ps1 is decoded as
       # ANSI by Windows PowerShell 5.1, and non-ASCII comments break the script.
       - name: Stamp version into sources
@@ -102,6 +100,7 @@ jobs:
           $version = $env:VERSION
           $q = [char]34
 
+          # xmake.lua: set_version("0.2.2")
           $path = (Resolve-Path 'xmake.lua').Path
           $text = [IO.File]::ReadAllText($path)
           $pattern = 'set_version\(' + $q + '[^' + $q + ']*' + $q + '\)'
@@ -109,38 +108,76 @@ jobs:
           $text = [Regex]::Replace($text, $pattern, $replacement, 1)
           [IO.File]::WriteAllText($path, $text, $utf8)
 
+          # app.rc: FILEVERSION / PRODUCTVERSION take exactly four comma
+          # separated numbers, the string values take four dotted ones - both
+          # follow the tag (0.2.2 -> 0,2,2,0 and "0.2.2.0").
+          $quad = ((($version -split '\.') + '0')[0..3]) -join ','
+          $dotted = $version + '.0'
+          $rc = (Resolve-Path 'src/app/app.rc').Path
+          $body = [IO.File]::ReadAllText($rc)
+          # The var may be checked out with CRLF endings, so every anchored
+          # pattern ends with \r?$ instead of $ (a bare $ does not match before
+          # "\r\n" in .NET regex).
+          $body = [Regex]::Replace($body, '(?m)^(\s*(?:FILEVERSION|PRODUCTVERSION)\s+)[0-9, ]+\r?$', '${1}' + $quad)
+          $body = [Regex]::Replace($body, '(?m)^(\s*VALUE\s+' + $q + '(?:FileVersion|ProductVersion)' + $q + ',\s*)' + $q + '[0-9.]+' + $q + '\r?$', '${1}' + $q + $dotted + $q)
+          [IO.File]::WriteAllText($rc, $body, $utf8)
+
+          # i18n: version_label=HID Tool v0.2.2 - only the number is replaced, so
+          # the label text stays whatever the translator wrote.
           foreach ($name in @('resources/i18n/en.txt', 'resources/i18n/zh.txt')) {
             $file = (Resolve-Path $name).Path
-            $body = [IO.File]::ReadAllText($file)
-            $body = [Regex]::Replace($body, '(?m)^version_label=.*$',
-              'version_label=HID Tool v' + $version)
-            [IO.File]::WriteAllText($file, $body, $utf8)
+            $strings = [IO.File]::ReadAllText($file)
+            $strings = [Regex]::Replace($strings, '(?m)^(version_label=.*?)[0-9]+\.[0-9]+\.[0-9]+\s*$', ('${1}' + $version))
+            [IO.File]::WriteAllText($file, $strings, $utf8)
           }
 
-          Select-String -Path 'xmake.lua' -Pattern 'set_version' | ForEach-Object { $_.Line }
+          # Fail loudly if a file changed its shape and the stamping missed it:
+          # the release would otherwise ship the previous version.
+          $checks = @(
+            @{ Path = 'xmake.lua'; Pattern = 'set_version\(' + $q + [Regex]::Escape($version) + $q + '\)' },
+            @{ Path = 'src/app/app.rc'; Pattern = 'FILEVERSION ' + [Regex]::Escape($quad) },
+            @{ Path = 'src/app/app.rc'; Pattern = [Regex]::Escape($q + $version + '.0' + $q) },
+            @{ Path = 'resources/i18n/en.txt'; Pattern = 'version_label=.*' + [Regex]::Escape($version) },
+            @{ Path = 'resources/i18n/zh.txt'; Pattern = 'version_label=.*' + [Regex]::Escape($version) }
+          )
+          foreach ($check in $checks) {
+            if (-not (Select-String -Path $check.Path -Pattern $check.Pattern -Quiet)) {
+              throw "version stamping failed: '$($check.Pattern)' not found in $($check.Path)"
+            }
+          }
+          Write-Host "stamped version $version"
 
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
         with:
           # Pinned to the version used locally (3.1.3) to avoid config drift.
           xmake-version: 'v3.1.3'
+          actions-cache-folder: '.xmake-cache'
 
-      # KerneTile / hidpp are not vendored; the first build clones them into
-      # build/third_party. Cache that directory so rebuilds skip the clone.
+      # KerneTile / hidpp / cpp20-http-client are not vendored; the first build
+      # clones and compiles them, so cache both trees.
       - name: Cache third party sources
         uses: actions/cache@v4
         with:
           path: build/third_party
-          key: ${{ runner.os }}-third-party-${{ hashFiles('xmake.lua') }}
+          key: ${{ runner.os }}-third-party-${{ hashFiles('xmake.lua', 'scripts/fetch-deps.py') }}
           restore-keys: |
             ${{ runner.os }}-third-party-
+
+      - name: Cache xmake packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.xmake/packages
+          key: ${{ runner.os }}-xmake-packages-${{ hashFiles('xmake.lua') }}
+          restore-keys: |
+            ${{ runner.os }}-xmake-packages-
 
       - name: Fetch third party sources
         shell: bash
         run: |
           set -euo pipefail
-          # python may only be a Store stub on a self-hosted runner; fall back to
-          # the py launcher in that case.
+          # python may only be a Store stub on a Windows runner; fall back to the
+          # py launcher in that case.
           if python -c 'import sys' >/dev/null 2>&1; then
             python scripts/fetch-deps.py
           else
@@ -156,17 +193,22 @@ jobs:
           ls -l "$EXE_PATH"
 
       # Static CRT, so there is no VC++ runtime dependency; this only proves the
-      # binary loads and runs.
+      # binary loads and runs. A runner without HID devices may exit non-zero.
       - name: Smoke test
-        shell: powershell
+        shell: bash
         run: |
-          & $env:EXE_PATH --dump-devices
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "hid_deviceinfo.exe --dump-devices exited with $LASTEXITCODE"
-          }
+          set +e
+          "$EXE_PATH" --dump-devices
+          rc=$?
+          echo "exit code: $rc"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::hid_deviceinfo --dump-devices exited with $rc (expected on a runner without HID devices)"
+          fi
+          exit 0
 
       # Package, then write latest.yml (sha512 is the base64 digest used by
-      # electron-updater, sha256 is hex for humans to check by hand).
+      # electron-updater, sha256 is hex for humans to check by hand) plus a
+      # SHA256SUMS.txt for a plain sha256sum / certutil check.
       - name: Package and write latest.yml
         shell: powershell
         env:
@@ -180,9 +222,16 @@ jobs:
 
           $zip = "dist/$stem.zip"
           if (Test-Path $zip) { Remove-Item $zip }
-          Compress-Archive -Path $env:EXE_PATH, 'README.md' -DestinationPath $zip
+          Compress-Archive -Path $env:EXE_PATH, 'README.md', 'README-zh.md' -DestinationPath $zip
 
           Copy-Item $env:EXE_PATH "dist/$stem.exe" -Force
+
+          function Get-Sha256($file) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            return -join (
+              [Security.Cryptography.SHA256]::Create().ComputeHash($bytes) |
+                ForEach-Object { $_.ToString('x2') })
+          }
 
           $file = (Resolve-Path $zip).Path
           $bytes = [IO.File]::ReadAllBytes($file)
@@ -211,6 +260,13 @@ jobs:
           [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist/latest.yml'),
             ($lines -join "`n") + "`n", $utf8)
 
+          $sums = @()
+          foreach ($name in @("$stem.zip", "$stem.exe")) {
+            $sums += ((Get-Sha256 "dist/$name") + "  $name")
+          }
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist/SHA256SUMS.txt'),
+            ($sums -join "`n") + "`n", $utf8)
+
           Get-ChildItem dist | Format-Table Name, Length
           Get-Content dist/latest.yml
 
@@ -225,6 +281,7 @@ jobs:
             dist/*.zip
             dist/*.exe
             dist/latest.yml
+            dist/SHA256SUMS.txt
 
       # Keep the artifacts and latest.yml even when a later step fails, so a
       # broken release does not need a full rebuild just to inspect the output.

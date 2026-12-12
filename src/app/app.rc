@@ -12,8 +12,8 @@ IDR_I18N_ENGLISH RCDATA "../../resources/i18n/en.txt"
 IDR_I18N_CHINESE RCDATA "../../resources/i18n/zh.txt"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,2,0,0
- PRODUCTVERSION 0,2,0,0
+ FILEVERSION 0,2,2,0
+ PRODUCTVERSION 0,2,2,0
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -26,11 +26,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "hid-deviceinfo"
             VALUE "FileDescription", "HID device information tool"
-            VALUE "FileVersion", "0.2.0.0"
+            VALUE "FileVersion", "0.2.2.0"
             VALUE "InternalName", "hid_deviceinfo"
             VALUE "OriginalFilename", "hid_deviceinfo.exe"
             VALUE "ProductName", "hid-deviceinfo"
-            VALUE "ProductVersion", "0.2.0.0"
+            VALUE "ProductVersion", "0.2.2.0"
         END
     END
     BLOCK "VarFileInfo"

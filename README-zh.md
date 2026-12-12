@@ -2,6 +2,8 @@
 
 [English](README.md) · [简体中文](README-zh.md)
 
+[![ci](https://github.com/sekzerd/hid-deviceinfo/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/sekzerd/hid-deviceinfo/actions/workflows/ci.yml)
+
 一个免安装的 Windows 小工具：查看 USB HID 设备信息，调试报告收发。
 
 ![主窗口](img/preview.png)
@@ -44,6 +46,20 @@ xmake run                      # 运行
 ```
 
 产物在 `build/bin/hid_deviceinfo.exe`。
+
+## 发布
+
+推送 `vX.Y.Z` 标签后自动编译，把该版本号写进 exe（工程版本、版本资源、界面版本号），
+并把 `hid-deviceinfo-vX.Y.Z-win64.zip`、单独的 `.exe`、`latest.yml` 和
+`SHA256SUMS.txt` 发布到 releases 页面：
+
+```sh
+git tag v0.2.2
+git push origin v0.2.2
+```
+
+默认在 GitHub 托管的 Windows runner 上编译；如果要用自建机器，把仓库变量
+`RUNNER_LABELS` 设成标签的 JSON 数组即可。
 
 ## 许可
 

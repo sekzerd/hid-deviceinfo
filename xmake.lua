@@ -10,7 +10,7 @@
 -- resources/i18n/*.txt hold the UI strings and are embedded by the resource
 -- compiler, so the executable stays self contained.
 set_project("hid-deviceinfo")
-set_version("0.2.0")
+set_version("0.2.2")
 set_xmakever("2.9.0")
 set_languages("cxx20")
 set_encodings("utf-8")

@@ -1,0 +1,141 @@
+# Continuous integration: every push to the default branch, every pull request
+# and any manual run builds the app on a GitHub-hosted Windows runner, smoke
+# tests the exe and keeps the release build as a downloadable artifact.
+#
+# Tag pushes are handled by release.yml and are deliberately not built twice
+# here; this workflow is the fast "does the tree still compile" gate.
+name: ci
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch / PR cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: hid-deviceinfo
+  EXE_PATH: build/bin/hid_deviceinfo.exe
+
+jobs:
+  build:
+    # Both configurations are built: release is what ships, and debug is where
+    # assertions stay on, so a debug-only breakage cannot slip through.
+    name: build (${{ matrix.config }})
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [release, debug]
+
+    steps:
+      - name: Runner info
+        shell: bash
+        run: |
+          echo "event:  $GITHUB_EVENT_NAME"
+          echo "ref:    $GITHUB_REF"
+          echo "runner: $RUNNER_NAME / $RUNNER_OS / $RUNNER_ARCH"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Pinned to the version used locally (3.1.3) so CI and the desktop do not
+      # drift; the action caches the tools it downloads.
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: 'v3.1.3'
+          actions-cache-folder: '.xmake-cache'
+
+      # KerneTile and hidpp are not vendored: scripts/fetch-deps.py clones them
+      # into build/third_party. Cache that directory, and the xmake package
+      # cache that holds the compiled cpp20-http-client, to skip both on rebuild.
+      - name: Cache third party sources
+        uses: actions/cache@v4
+        with:
+          path: build/third_party
+          key: ${{ runner.os }}-third-party-${{ hashFiles('xmake.lua', 'scripts/fetch-deps.py') }}
+          restore-keys: |
+            ${{ runner.os }}-third-party-
+
+      - name: Cache xmake packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.xmake/packages
+          key: ${{ runner.os }}-xmake-packages-${{ hashFiles('xmake.lua') }}
+          restore-keys: |
+            ${{ runner.os }}-xmake-packages-
+
+      - name: Fetch third party sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          # python on a Windows box can be a Store stub; fall back to the py launcher.
+          if python -c 'import sys' >/dev/null 2>&1; then
+            python scripts/fetch-deps.py
+          else
+            py -3 scripts/fetch-deps.py
+          fi
+
+      - name: Configure (${{ matrix.config }})
+        shell: bash
+        run: xmake f -p windows -a x64 -m ${{ matrix.config }} -y
+
+      - name: Build (${{ matrix.config }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          xmake -y
+          ls -l "$EXE_PATH"
+
+      # The exe is a GUI-subsystem binary, so its console output appears only
+      # when it can attach a console; a non-zero exit (no HID device on the
+      # runner) is reported but never fails the build.
+      - name: Smoke test (--dump-devices)
+        shell: bash
+        run: |
+          set +e
+          "$EXE_PATH" --dump-devices
+          rc=$?
+          echo "exit code: $rc"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::hid_deviceinfo --dump-devices exited with $rc (expected on a runner without HID devices)"
+          fi
+          exit 0
+
+      - name: Upload build artifact
+        if: matrix.config == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hid-deviceinfo-${{ matrix.config }}-${{ github.sha }}
+          path: build/bin/hid_deviceinfo.exe
+          if-no-files-found: error
+
+  # The workflows themselves are code: actionlint parses the YAML, type-checks
+  # the ${{ }} expressions and event payloads - exactly the class of mistake
+  # that leaves a job sitting in "queued" or fails it on its first line.
+  lint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: Lint workflows
+        run: actionlint -color

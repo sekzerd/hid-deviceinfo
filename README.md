@@ -2,6 +2,8 @@
 
 [English](README.md) · [简体中文](README-zh.md)
 
+[![ci](https://github.com/sekzerd/hid-deviceinfo/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/sekzerd/hid-deviceinfo/actions/workflows/ci.yml)
+
 A small, portable Windows tool for inspecting USB HID devices and testing report transfers.
 
 ![Main window](img/preview.png)
@@ -50,6 +52,20 @@ xmake run                      # start the app
 ```
 
 The executable lands in `build/bin/hid_deviceinfo.exe`.
+
+## Release
+
+Pushing a `vX.Y.Z` tag builds, stamps that version into the exe (project version, version
+resource, UI label) and publishes an `hid-deviceinfo-vX.Y.Z-win64.zip`, the bare `.exe`,
+`latest.yml` and `SHA256SUMS.txt` on the releases page:
+
+```sh
+git tag v0.2.2
+git push origin v0.2.2
+```
+
+The build runs on a GitHub-hosted Windows runner; set the `RUNNER_LABELS` repository
+variable to a JSON label array to use a self-hosted machine instead.
 
 ## License
 
