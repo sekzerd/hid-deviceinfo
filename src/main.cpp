@@ -15,6 +15,7 @@
 
 #include "app/app.h"
 #include "app/app_config.h"
+#include "app/ui.h"
 #include "hid/hidpp_bridge.h"
 
 namespace {
@@ -81,14 +82,27 @@ int main(int argc, char** argv) {
 
     ktui::WindowDesc desc;
     desc.title = "HID Device Info";
-    desc.size = {900.0f, 780.0f};
-    desc.min_size = {720.0f, 560.0f};
+    // Initial window: 1474x995 physical pixels on this 150% scaled display, so
+    // 982.7x663.3 DIP of client area (WindowDesc sizes are in DIP).
+    constexpr float kPhysicalScale = 1.5f;
+    desc.size = {1474.0f / kPhysicalScale, 995.0f / kPhysicalScale};
+    desc.min_size = {1474.0f / kPhysicalScale, 995.0f / kPhysicalScale};
 
     auto window = app.create_window(desc);
     if (!window) {
         return 1;
     }
+
+    // Same artwork as the window icon: the title bar draws the application icon
+    // itself instead of the framework's placeholder emblem.
     window->titlebar().set_icon_text("");
+    window->titlebar().set_icon_painter([](ktui::PaintContext& context, ktui::Rect rect) {
+        const std::shared_ptr<ktui::ImageBuffer> icon = ui::app_icon();
+        if (!icon || !icon->valid()) {
+            return;
+        }
+        context.draw_image(icon->cache_key, rect, icon->width, icon->height, icon->pixels.data());
+    });
 
     App state(app, window);
     state.start();
@@ -100,6 +114,38 @@ int main(int argc, char** argv) {
     });
 
     window->show();
+
+    // The window class carries no icon, so the taskbar and Alt-Tab fall back to
+    // the executable's first resource. Point them at IDI_APPICON explicitly.
+    {
+        constexpr int kAppIcon = 101;  // IDI_APPICON, see app/app.rc
+        HWND handle = nullptr;
+        EnumWindows(
+            [](HWND hwnd, LPARAM param) -> BOOL {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(hwnd, &pid);
+                if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd) != 0) {
+                    *reinterpret_cast<HWND*>(param) = hwnd;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&handle));
+        if (handle != nullptr) {
+            const HINSTANCE instance = GetModuleHandleW(nullptr);
+            if (const HICON big = static_cast<HICON>(LoadImageW(
+                    instance, MAKEINTRESOURCEW(kAppIcon), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                    GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR))) {
+                SendMessageW(handle, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
+            }
+            if (const HICON small = static_cast<HICON>(LoadImageW(
+                    instance, MAKEINTRESOURCEW(kAppIcon), IMAGE_ICON,
+                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                    LR_DEFAULTCOLOR))) {
+                SendMessageW(handle, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+            }
+        }
+    }
 
     const int result = app.run();
     state.shutdown();

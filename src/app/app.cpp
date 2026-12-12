@@ -6,7 +6,9 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
+#include <ctime>
 
 using namespace std::chrono_literals;
 
@@ -102,16 +104,47 @@ bool parse_hex_id(std::string text, std::uint16_t* value) {
     return true;
 }
 
-std::string device_label(const hidpp_bridge::CollectionInfo& info) {
-    std::string label = hex4(info.vendor_id) + ":" + hex4(info.product_id);
-    if (!info.product.empty()) {
-        label += "  " + info.product;
+// Multi-collection devices report interface_number == -1 and share their
+// VID:PID and usage pair, so fall back to the "colNN" token of the device path
+// to keep the entries of one device distinguishable in the picker.
+std::string collection_tag(const std::string& path) {
+    const std::size_t pos = path.find("&col");
+    if (pos != std::string::npos && pos + 5 < path.size()) {
+        return path.substr(pos + 1, 5);
     }
-    label += "  [" + hex4(info.usage_page) + ":" + hex4(info.usage) + "]";
+    return {};
+}
+
+std::string device_label(const hidpp_bridge::CollectionInfo& info) {
+    std::string label = hex4(info.vendor_id) + ":" + hex4(info.product_id) + " · " +
+                        hex4(info.usage_page) + ":" + hex4(info.usage);
+    if (!info.product.empty()) {
+        label += " · " + info.product;
+    }
     if (info.interface_number >= 0) {
-        label += "  #" + std::to_string(info.interface_number);
+        label += " · #" + std::to_string(info.interface_number);
+    } else {
+        const std::string tag = collection_tag(info.path);
+        if (!tag.empty()) {
+            label += " · " + tag;
+        }
     }
     return label;
+}
+
+// "12:04:31" for the "refreshed at" caption of the device card.
+std::string local_time_hms() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", local.tm_hour, local.tm_min,
+                  local.tm_sec);
+    return buffer;
+}
+
+std::string bytes_summary(std::size_t out, std::size_t in) {
+    return "OUT " + std::to_string(out) + " B  ·  IN " + std::to_string(in) + " B";
 }
 
 constexpr std::size_t kMaxReadBuffer = 32 * 1024;
@@ -132,13 +165,31 @@ void App::start() {
     read_buffer.set(config_.read_buffer);
     auto_read.set(false);
 
-    ui_.set_theme(config_.dark_mode ? ktui::Theme::dark() : ktui::Theme::light());
+    ui_.set_theme(ui::theme(config_.dark_mode));
 
     clear_device_info();
     error.set("");
     error_is_warning_ = false;
 
+    out_bytes_ = 0;
+    in_bytes_ = 0;
+    transfer_summary.set(bytes_summary(0, 0));
+    send_size_text.set(std::to_string(parse_hex_bytes(write_buffer.get()).size()) + " B");
+
     apply_window_title();
+
+    // The log area is sized from the client height, so a vertical resize has to
+    // rebuild the tree; horizontal resizes are handled by the layout itself.
+    if (window_) {
+        window_->on_resize([this](ktui::Vec2 size) {
+            if (std::abs(size.y - last_resize_height_) < 8.0f) {
+                return;
+            }
+            last_resize_height_ = size.y;
+            schedule_rebuild();
+        });
+    }
+
     enumerate(false);
     started_ = true;
     rebuild();
@@ -301,6 +352,8 @@ void App::apply_device_info(const hidpp_bridge::CollectionInfo& info) {
 
     status_text.set(s.status_connected);
     status_color.set(theme.colors.success);
+    status_detail.set(s.status_ready);
+    refreshed_text.set(s.refreshed_at + " " + local_time_hms());
 }
 
 void App::clear_device_info() {
@@ -322,6 +375,8 @@ void App::clear_device_info() {
 
     status_text.set(s.status_disconnected);
     status_color.set(theme.colors.text_muted);
+    status_detail.set(s.status_idle);
+    refreshed_text.set(s.refreshed_at + " " + local_time_hms());
 }
 
 void App::fail(std::string message, bool warning) {
@@ -334,6 +389,11 @@ void App::clear_error() {
     error.set("");
     error_is_warning_ = false;
     schedule_rebuild();
+}
+
+void App::note_write_buffer(const std::string& value) {
+    write_buffer.set(value);
+    send_size_text.set(std::to_string(parse_hex_bytes(value).size()) + " B");
 }
 
 void App::send_hex() {
@@ -359,6 +419,9 @@ void App::send_hex() {
         fail(std::string(strings().err_write_failed) + ": " + err);
         return;
     }
+
+    out_bytes_ += bytes.size();
+    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
 
     error.set("");
     schedule_rebuild();
@@ -459,6 +522,8 @@ void App::append_read(const std::string& hex) {
     if (hex.empty()) {
         return;
     }
+    in_bytes_ += (hex.size() + 1) / 3;
+    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
     std::string text = read_buffer.get();
     if (!text.empty()) {
         text.push_back('\n');
@@ -476,7 +541,7 @@ void App::append_read(const std::string& hex) {
 
 void App::toggle_theme() {
     config_.dark_mode = !config_.dark_mode;
-    ui_.set_theme(config_.dark_mode ? ktui::Theme::dark() : ktui::Theme::light());
+    ui_.set_theme(ui::theme(config_.dark_mode));
     clear_device_info();
     if (has_device()) {
         apply_device_info(collections_[static_cast<std::size_t>(open_index_.load())]);
@@ -491,8 +556,11 @@ void App::apply_window_title() {
     }
 }
 
-void App::toggle_language() {
-    config_.language = chinese() ? "en" : "zh";
+void App::set_language(bool chinese_language) {
+    if (chinese_language == chinese()) {
+        return;
+    }
+    config_.language = chinese_language ? "zh" : "en";
     apply_window_title();
     clear_device_info();
     if (has_device()) {
@@ -500,4 +568,12 @@ void App::toggle_language() {
     }
     config_.save();
     schedule_rebuild();
+}
+
+void App::toggle_language() {
+    set_language(!chinese());
+}
+
+float App::client_height() const {
+    return window_ ? window_->size().y : 995.0f;
 }

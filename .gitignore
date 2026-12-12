@@ -25,3 +25,5 @@ compile_commands.json
 # OS noise
 Thumbs.db
 desktop.ini
+
+.clangd

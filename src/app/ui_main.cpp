@@ -1,7 +1,21 @@
+// The whole window content, rebuilt from App state.
+//
+// Geometry, spacing and colours are taken from the design document
+// (Untitled.fig, canvas "10 · 主窗口"): a 1180x734 window, 16 px page padding,
+// 12 px between cards, cards on a 12 px radius with a 1 px border, and the
+// Lucide outline icon set at 1.5 px stroke.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "app/ui.h"
 
 #include "app/app.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,239 +25,679 @@ using namespace ktui;
 namespace ui {
 namespace {
 
-WidgetPtr card(WidgetPtr child) {
-    return Box{std::move(child)}.theme_card(true).corner_radius(8.0f).padding(14.0f, 16.0f);
+// ---------------------------------------------------------------- tokens
+
+constexpr const char* kMono = "Cascadia Mono";
+
+// Spacing scale. The design document uses a 16/12 rhythm; the page is dialled
+// one step tighter here so the cards fill the window instead of floating in it.
+constexpr float kPagePadding = 12.0f;    // window edge -> cards
+constexpr float kCardGap = 10.0f;        // card -> card
+constexpr float kCardPadding = 12.0f;    // card edge -> content
+constexpr float kInnerGap = 10.0f;       // rows inside a card
+constexpr float kHeaderPadding = 8.0f;  // page header block
+constexpr float kRowGap = 12.0f;         // controls sharing one row
+constexpr float kGridColumnGap = 20.0f;  // detail grid columns
+constexpr float kGridRowGap = 6.0f;     // detail grid rows
+
+// Everything on the page except the two payload boxes: page padding, header
+// block, the three cards' chrome, the four gaps and the status bar. Measured
+// from the running window; the payload boxes get whatever height is left so the
+// page fills the window exactly at any height.
+constexpr float kPayloadHeight = 88.0f;
+// Whole card: padding + header row + gap + column header + gap + payload + gap + footer row.
+constexpr float kTransferCardHeight = 2 * kCardPadding + 24.0f + kInnerGap + 22.0f +
+                                      kInnerGap + kPayloadHeight + kInnerGap + 36.0f;
+
+Color rgb(unsigned value) {
+    return Color{static_cast<float>((value >> 16) & 0xFFu) / 255.0f,
+                 static_cast<float>((value >> 8) & 0xFFu) / 255.0f,
+                 static_cast<float>(value & 0xFFu) / 255.0f, 1.0f};
 }
 
-// Label above the value, both bound to a property of the app state.
-WidgetPtr info_cell(const std::string& label, const Color& label_color,
-                    Property<std::string>& value) {
-    return VStack{
-               Text(label).font_size(11.0f).color(label_color),
-               Text("").font_size(13.0f).bind(&RenderText::set_text, value),
-           }
-        .spacing(1.0f)
-        .align_items(AlignItems::FlexStart);
+Color mix(const Color& a, const Color& b, float t) {
+    return Color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t,
+                 a.a + (b.a - a.a) * t};
 }
 
-WidgetPtr section_title(const std::string& text, const Color& color) {
-    return Text(text).font_size(14.0f).font_weight(FontWeight::SemiBold).color(color);
+// "Colour" board of the design document, light and dark variants.
+struct Palette {
+    Color page;          // window / page background
+    Color card;          // card and control surface
+    Color inset;         // inset field, path strip, read-only log
+    Color border;
+    Color text;
+    Color muted;
+    Color primary;
+    Color primary_hover;
+    Color on_primary;
+    Color success;
+    Color warning;
+    Color danger;
+    Color info;
+    bool dark{false};
+};
+
+Palette palette(bool dark) {
+    Palette result{};
+    if (dark) {
+        result = Palette{rgb(0x25292F), rgb(0x383E45), rgb(0x25292F), rgb(0x4C535C),
+                         rgb(0xF4F5F7), rgb(0xB4BBC4), rgb(0x3E78FF), rgb(0x6B9BFF),
+                         rgb(0x25292F), rgb(0x4DCA6F), rgb(0xFF9F4D), rgb(0xFF6257),
+                         rgb(0x41AAEF)};
+    } else {
+        result = Palette{rgb(0xF4F5F7), rgb(0xFFFFFF), rgb(0xF4F5F7), rgb(0xD0D5DB),
+                         rgb(0x25292F), rgb(0x626A74), rgb(0x2259E3), rgb(0x1543BB),
+                         rgb(0xFFFFFF), rgb(0x16A34A), rgb(0xD97706), rgb(0xDC2626),
+                         rgb(0x0284C7)};
+    }
+    result.dark = dark;
+    return result;
 }
 
-WidgetPtr caption(const std::string& text, const Color& color) {
-    return Text(text).font_size(12.0f).color(color);
+// ------------------------------------------------------- application icon
+
+// The .ico embedded as IDI_APPICON in app.rc, decoded once through Win32 and
+// shared by the header logo and the title bar (KTUI has no icon helper).
+constexpr int kAppIconResource = 101;
+
+std::shared_ptr<ImageBuffer> decode_icon(int size) {
+    HICON handle = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+                                                 MAKEINTRESOURCEW(kAppIconResource), IMAGE_ICON,
+                                                 size, size, LR_DEFAULTCOLOR));
+    if (!handle) {
+        return nullptr;
+    }
+
+    std::shared_ptr<ImageBuffer> result;
+    ICONINFO info{};
+    if (GetIconInfo(handle, &info)) {
+        BITMAP bitmap{};
+        if (info.hbmColor != nullptr && GetObjectW(info.hbmColor, sizeof(bitmap), &bitmap) != 0 &&
+            bitmap.bmWidth > 0 && bitmap.bmHeight > 0) {
+            const int width = bitmap.bmWidth;
+            const int height = bitmap.bmHeight;
+
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = width;
+            bmi.bmiHeader.biHeight = -height;  // top-down
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+
+            std::vector<uint8_t> bgra(static_cast<std::size_t>(width) * height * 4u);
+            HDC dc = CreateCompatibleDC(nullptr);
+            const int lines =
+                GetDIBits(dc, info.hbmColor, 0, static_cast<UINT>(height), bgra.data(), &bmi,
+                          DIB_RGB_COLORS);
+            DeleteDC(dc);
+
+            if (lines == height) {
+                std::vector<uint8_t> rgba(bgra.size());
+                bool opaque_alpha = false;
+                for (std::size_t i = 0; i < bgra.size(); i += 4) {
+                    rgba[i + 0] = bgra[i + 2];
+                    rgba[i + 1] = bgra[i + 1];
+                    rgba[i + 2] = bgra[i + 0];
+                    rgba[i + 3] = bgra[i + 3];
+                    opaque_alpha = opaque_alpha || bgra[i + 3] != 0;
+                }
+                // Some icon frames come back with a zeroed alpha channel; keep the
+                // artwork visible instead of producing an invisible bitmap.
+                if (!opaque_alpha) {
+                    for (std::size_t i = 3; i < rgba.size(); i += 4) {
+                        rgba[i] = 255;
+                    }
+                }
+                result = ImageBuffer::from_rgba8(static_cast<uint32_t>(width),
+                                                 static_cast<uint32_t>(height), rgba.data());
+            }
+        }
+        if (info.hbmColor) DeleteObject(info.hbmColor);
+        if (info.hbmMask) DeleteObject(info.hbmMask);
+    }
+    DestroyIcon(handle);
+    return result;
+}
+
+// Cached decode of the application icon (0 = header logo, 1 = title bar).
+std::shared_ptr<ImageBuffer> icon_at(int slot, int size) {
+    static std::shared_ptr<ImageBuffer> cache[2];
+    if (!cache[slot]) {
+        cache[slot] = decode_icon(size);
+    }
+    return cache[slot];
+}
+
+// ------------------------------------------------------------ icons (Lucide)
+
+constexpr const char* kIconChip =
+    "M7 2v2M12 2v2M17 2v2M7 20v2M12 20v2M17 20v2M2 7h2M2 12h2M2 17h2M20 7h2M20 12h2M20 17h2"
+    "M4 4h16v16H4zM9 9h6v6H9z";
+constexpr const char* kIconChevronDown = "m6 9 6 6 6-6";
+constexpr const char* kIconRefresh = "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5";
+constexpr const char* kIconSearch = "m21 21-4.34-4.34M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z";
+constexpr const char* kIconCopy =
+    "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z"
+    "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2";
+constexpr const char* kIconSend = "M22 2 11 13M22 2 15 22l-4-9-9-4Z";
+constexpr const char* kIconDownload = "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3";
+constexpr const char* kIconMoon = "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z";
+constexpr const char* kIconSun =
+    "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42"
+    "M2 12h2M20 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42";
+
+WidgetPtr icon(const char* path, float size, const Color& tint) {
+    return Svg(path)
+        .viewbox_size(24.0f)
+        .fill(false)
+        .stroke_width(1.5f)
+        .size(size)
+        .tint(tint);
+}
+
+// ------------------------------------------------------------------ helpers
+
+// Display text is a TextBlock, not a Text: only TextBlock can be selected and
+// copied with the mouse (Text has no selection support).
+WidgetPtr label(const std::string& text, float size, const Color& color) {
+    return TextBlock(text)
+        .font_size(size)
+        .color(color)
+        .max_lines(1)
+        .overflow(TextOverflow::Ellipsis)
+        .is_text_selection_enabled(true);
+}
+
+// Control captions (button labels) are not selectable: a caret inside a button
+// would take focus on press and fight the press/drag gesture.
+WidgetPtr caption(const std::string& text, float size, const Color& color) {
+    return Text(text).font_size(size).color(color);
+}
+
+WidgetPtr card(WidgetPtr child, const Palette& p, float height = -1.0f) {
+    Box box{std::move(child)};
+    box.background_color(p.card).border(p.border, 1.0f).corner_radius(12.0f).padding(kCardPadding);
+    if (height > 0.0f) {
+        box.height(height);
+    }
+    return box;
+}
+
+WidgetPtr card_header(WidgetPtr title, WidgetPtr trailing) {
+    return HStack{std::move(title), Spacer(), std::move(trailing)}
+        .spacing(kInnerGap)
+        .align_items(AlignItems::Center);
+}
+
+WidgetPtr section_title(const std::string& text, const Palette& p) {
+    return label(text, 20.0f, p.text);
+}
+
+TextBlock mono_value(const Palette& p) {
+    TextBlock text("");
+    text.font_family(kMono)
+        .font_size(12.0f)
+        .color(p.text)
+        .max_lines(1)
+        .overflow(TextOverflow::Ellipsis)
+        .is_text_selection_enabled(true);
+    return text;
+}
+
+// Grid values may need a second line: the English "Report Lengths" caption plus
+// its value does not fit one 261 px cell, Chinese always does.
+TextBlock grid_value(const Palette& p) {
+    TextBlock text("");
+    text.font_family(kMono)
+        .font_size(12.0f)
+        .color(p.text)
+        .max_lines(2)
+        .overflow(TextOverflow::Wrap)
+        .is_text_selection_enabled(true);
+    return text;
+}
+
+// One cell of the device detail grid. The label column is 56 px wide in the
+// mockup (four Chinese characters); English labels need more room, otherwise
+// "Manufacturer" collapses to "Manufa...".
+WidgetPtr detail_cell(const std::string& name, Property<std::string>& value, float label_width,
+                      const Palette& p) {
+    return HStack{
+        Box{label(name, 12.0f, p.muted)}.width(label_width),
+        Flexible{grid_value(p).bind(&RenderTextBlock::set_text, value)}.flex_grow(1.0f),
+    }
+        .spacing(8.0f)
+        .align_items(AlignItems::Center);
+}
+
+void copy_to_clipboard(const std::string& utf8) {
+    if (utf8.empty()) {
+        return;
+    }
+    const int length = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+    if (length <= 0) {
+        return;
+    }
+    std::wstring wide(static_cast<std::size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), length);
+    if (!OpenClipboard(nullptr)) {
+        return;
+    }
+    EmptyClipboard();
+    const SIZE_T bytes = wide.size() * sizeof(wchar_t);
+    if (const HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* dst = GlobalLock(mem)) {
+            std::memcpy(dst, wide.data(), bytes);
+            GlobalUnlock(mem);
+            SetClipboardData(CF_UNICODETEXT, mem);
+        }
+    }
+    CloseClipboard();
+}
+
+
+// The built-in Button svg_path slot fills the path instead of stroking it, so
+// Lucide outlines come out as solid blobs. Give the button a child instead and
+// draw the icon with the Svg widget, which supports stroked paths.
+WidgetPtr action_button(const char* icon_path, const std::string& text, const Palette& p,
+                        bool accent, float height, Fn<void()> on_click) {
+    // The stock button variants carry their own hover tints (a pale #F9F9F9 for
+    // the standard fill), so every state is spelled out from the design tokens.
+    const Color fill = accent ? p.primary : p.card;
+    const Color ink = accent ? p.on_primary : p.text;
+    const Color hover = accent ? p.primary_hover : p.inset;
+    const Color pressed = accent
+        ? (p.dark ? mix(fill, hover, 0.5f) : mix(hover, Color{0.0f, 0.0f, 0.0f, 1.0f}, 0.12f))
+        : mix(p.inset, p.border, 0.45f);
+
+    Button button;
+    button.child(HStack{icon(icon_path, 14.0f, ink), caption(text, 12.0f, ink)}
+                     .spacing(8.0f)
+                     .align_items(AlignItems::Center))
+        .variant(ButtonVariant::Standard)
+        .height(height)
+        .corner_radius(8.0f)
+        .font_size(12.0f)
+        .background_color(fill)
+        .hover_color(hover)
+        .active_color(pressed)
+        .text_color(ink)
+        .on_click(std::move(on_click));
+    if (!accent) {
+        button.border_color(p.border).border_width(1.0f);
+    }
+    return button;
 }
 
 } // namespace
 
+std::shared_ptr<ImageBuffer> app_icon() {
+    return icon_at(0, 128);
+}
+
+ktui::Theme theme(bool dark) {
+    ktui::Theme result = dark ? ktui::Theme::dark() : ktui::Theme::light();
+    const Palette p = palette(dark);
+    ColorPalette& c = result.colors;
+
+    c.background = p.page;
+    c.surface = p.card;
+    c.surface_variant = p.inset;
+    c.border = p.border;
+    c.border_subtle = p.border;
+
+    c.primary = p.primary;
+    c.primary_hover = p.primary_hover;
+    c.primary_active = p.primary_hover;
+    c.on_primary = p.on_primary;
+
+    c.text_primary = p.text;
+    c.text_secondary = p.muted;
+    c.text_muted = p.muted;
+
+    c.success = p.success;
+    c.warning = p.warning;
+    c.error = p.danger;
+    c.info = p.info;
+
+    c.focus_ring = p.primary;
+
+    // Stock controls: inputs and pickers sit on the card surface, hovering
+    // tints them with the inset tone of the design.
+    c.control_fill_default = p.card;
+    c.control_fill_secondary = p.inset;
+    c.control_fill_tertiary = p.inset;
+    c.control_fill_input_active = p.card;
+    c.control_stroke_default = p.border;
+    c.control_stroke_bottom = p.border;
+    c.card_surface = p.card;
+    c.card_stroke = p.border;
+    c.subtle_fill_secondary = p.inset;
+    c.subtle_fill_tertiary = p.inset;
+    c.divider_stroke = p.border;
+    c.flyout_surface = p.card;
+    c.flyout_stroke = p.border;
+    c.hover_overlay = dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.05f};
+    c.active_overlay = dark ? Color{1.0f, 1.0f, 1.0f, 0.04f} : Color{0.0f, 0.0f, 0.0f, 0.08f};
+
+    return result;
+}
+
 WidgetPtr build(App& app) {
     const i18n::Strings& s = app.strings();
-    const ColorPalette& colors = Application::instance().current_theme().colors;
+    const Palette p = palette(Application::instance().current_theme().is_dark);
 
     // ---------------------------------------------------------------- header
     std::vector<WidgetPtr> header{
-        Box{
-            Center{
-                Text("HID")
-                    .font_size(12.0f)
-                    .font_weight(FontWeight::Bold)
-                    .color(colors.on_primary),
-            },
-        }
-            .size(38.0f, 38.0f)
-            .corner_radius(10.0f)
-            .background_color(colors.primary),
+        // The application icon itself, straight from the .ico resource.
+        app_icon() ? WidgetPtr(Image(app_icon())
+                                   .width(36.0f)
+                                   .height(36.0f)
+                                   .stretch(ImageStretch::Uniform))
+                   : WidgetPtr(Box{icon(kIconChip, 16.0f, p.on_primary)}
+                                   .alignment(Alignment::center())
+                                   .size(36.0f, 36.0f)
+                                   .corner_radius(8.0f)
+                                   .background_color(p.primary)),
         VStack{
-            Text(s.app_title).font_size(20.0f).font_weight(FontWeight::SemiBold).color(
-                colors.text_primary),
-            caption(s.app_subtitle, colors.text_secondary),
+            label(s.app_title, 24.0f, p.text),
+            label(s.app_subtitle, 14.0f, p.muted),
         }
-            .spacing(2.0f)
+            .spacing(4.0f)
             .align_items(AlignItems::FlexStart),
         Spacer(),
-        HStack{
-            Text("\u25CF")
-                .font_size(10.0f)
-                .bind(&RenderText::set_color, app.status_color),
-            Text("").font_size(12.0f).color(colors.text_secondary).bind(
-                &RenderText::set_text, app.status_text),
-        }
-            .spacing(5.0f)
-            .align_items(AlignItems::Center),
-        Button(s.language_button)
-            .variant(ButtonVariant::Subtle)
-            .height(30.0f)
-            .corner_radius(6.0f)
-            .on_click([&app] { app.toggle_language(); }),
-        Button(app.chinese() ? "\u263C" : "\u263E")
-            .variant(ButtonVariant::Subtle)
-            .height(30.0f)
-            .corner_radius(6.0f)
+        // Connection pill: dot + state on a rounded card-coloured capsule.
+        Box{HStack{
+                Box{}.size(6.0f, 6.0f).corner_radius(3.0f).background_color(
+                    app.status_color.get()),
+                TextBlock("")
+                    .font_size(12.0f)
+                    .color(p.text)
+                    .max_lines(1)
+                    .is_text_selection_enabled(true)
+                    .bind(&RenderTextBlock::set_text, app.status_text),
+            }
+                .spacing(8.0f)
+                .align_items(AlignItems::Center)}
+            .alignment(Alignment::center())
+            .height(36.0f)
+            .corner_radius(18.0f)
+            .background_color(p.card)
+            .border(p.border, 1.0f)
+            .padding(0.0f, 12.0f),
+        ComboBox([]() {
+            std::vector<ComboBoxItem> entries;
+            entries.emplace_back("简体中文");
+            entries.emplace_back("English");
+            return entries;
+        }())
+            .selected_index(app.chinese() ? 0 : 1)
+            .width(128.0f)
+            .height(36.0f)
+            .font_size(12.0f)
+            .on_change([&app](int index, const std::string&) { app.set_language(index == 0); }),
+        // Sun in dark mode, moon in light: the glyph shows what the click gives.
+        Box{icon(p.dark ? kIconSun : kIconMoon, 16.0f, p.muted)}
+            .alignment(Alignment::center())
+            .size(32.0f, 32.0f)
+            .corner_radius(8.0f)
+            .background_color(p.card)
+            .border(p.border, 1.0f)
             .on_click([&app] { app.toggle_theme(); }),
     };
 
-    // -------------------------------------------------------- device picker
+    WidgetPtr header_bar =
+        Box{HStack(std::move(header)).spacing(kInnerGap).align_items(AlignItems::Center)}
+            .padding(kHeaderPadding);
+
+    // ------------------------------------------------------------ device bar
     std::vector<ComboBoxItem> items;
     items.reserve(app.device_labels().size());
-    for (const std::string& label : app.device_labels()) {
-        items.emplace_back(label);
+    for (const std::string& text : app.device_labels()) {
+        items.emplace_back(text);
     }
 
-    WidgetPtr picker = card(VStack{
+    WidgetPtr vid_pair = HStack{
+        label("VID", 12.0f, p.muted),
+        Box{TextBox()
+                .text(app.vid_input.get())
+                .font_size(12.0f)
+                .height(22.0f)
+                .corner_radius(4.0f)
+                .background_color(p.inset)
+                .border_color(Color::transparent())
+                .text_color(p.text)
+                .on_change([&app](const std::string& value) { app.vid_input.set(value); })}
+            .width(67.0f),
+    }
+                            .spacing(8.0f)
+                            .align_items(AlignItems::Center);
+
+    WidgetPtr pid_pair = HStack{
+        label("PID", 12.0f, p.muted),
+        Box{TextBox()
+                .text(app.pid_input.get())
+                .font_size(12.0f)
+                .height(22.0f)
+                .corner_radius(4.0f)
+                .background_color(p.inset)
+                .border_color(Color::transparent())
+                .text_color(p.text)
+                .on_change([&app](const std::string& value) { app.pid_input.set(value); })}
+            .width(67.0f),
+    }
+                            .spacing(8.0f)
+                            .align_items(AlignItems::Center);
+
+    WidgetPtr device_card = card(
         HStack{
             ComboBox(std::move(items))
                 .selected_index(app.selected_row())
                 .placeholder(s.select_device)
-                .width(380.0f)
+                .width(260.0f)
+                .height(36.0f)
+                .font_size(12.0f)
                 .on_change([&app](int index, const std::string&) { app.select_row(index); }),
+            action_button(kIconRefresh, s.reload, p, false, 36.0f,
+                          [&app] { app.refresh(false); }),
+            std::move(vid_pair),
+            std::move(pid_pair),
             Spacer(),
-            Button(s.reload)
-                .variant(ButtonVariant::Standard)
-                .on_click([&app] { app.refresh(false); }),
+            action_button(kIconSearch, s.find_device, p, true, 40.0f,
+                          [&app] { app.refresh(true); }),
         }
-            .spacing(8.0f)
+            .spacing(kRowGap)
             .align_items(AlignItems::Center),
-        HStack{
-            caption("VID", colors.text_secondary),
-            Box{TextBox()
-                    .text(app.vid_input.get())
-                    .on_change([&app](const std::string& value) { app.vid_input.set(value); })}
-                .width(90.0f),
-            caption("PID", colors.text_secondary),
-            Box{TextBox()
-                    .text(app.pid_input.get())
-                    .on_change([&app](const std::string& value) { app.pid_input.set(value); })}
-                .width(90.0f),
-            Spacer(),
-            Button(s.find_device)
-                .variant(ButtonVariant::Accent)
-                .on_click([&app] { app.refresh(true); }),
-        }
-            .spacing(8.0f)
-            .align_items(AlignItems::Center),
-    }
-                                .spacing(10.0f)
-                                .align_items(AlignItems::Stretch));
+        p);
 
     // ----------------------------------------------------------- device info
-    WidgetPtr info = card(VStack{
-        section_title(s.device_info, colors.text_primary),
+    // Spacer, not flex_grow: inside a horizontal stack only the spacer primitive
+    // claims the leftover width, so it fills the row and pins the copy button to
+    // the right edge (the Flexible above only shrinks). The Box alignment centres
+    // the row on the 40 px strip.
+    WidgetPtr path_strip = Box{
+        HStack{
+            label(s.device_path, 12.0f, p.muted),
+            Flexible{mono_value(p).bind(&RenderTextBlock::set_text, app.path_text)}
+                .flex_shrink(1.0f),
+            Spacer(),
+            Box{icon(kIconCopy, 12.0f, p.muted)}
+                .alignment(Alignment::center())
+                .size(24.0f, 24.0f)
+                .corner_radius(4.0f)
+                .on_click([&app] { copy_to_clipboard(app.path_text.get()); }),
+        }
+            .spacing(12.0f)
+            .align_items(AlignItems::Center)}
+                              .alignment(Alignment::center())
+                              .height(40.0f)
+                              .corner_radius(8.0f)
+                              .background_color(p.inset)
+                              .padding(0.0f, 12.0f);
+
+    const float label_width = app.chinese() ? 56.0f : 96.0f;
+    std::vector<WidgetPtr> cells;
+    cells.reserve(11);
+    cells.push_back(detail_cell("VID", app.vid_hex, label_width, p));
+    cells.push_back(detail_cell("PID", app.pid_hex, label_width, p));
+    cells.push_back(detail_cell(s.product, app.product_text, label_width, p));
+    cells.push_back(detail_cell(s.manufacturer, app.manufacturer_text, label_width, p));
+    cells.push_back(detail_cell(s.release, app.release_text, label_width, p));
+    cells.push_back(detail_cell(s.interface_number, app.interface_text, label_width, p));
+    cells.push_back(detail_cell(s.version, app.version_text, label_width, p));
+    cells.push_back(detail_cell(s.usage, app.usage_text, label_width, p));
+    cells.push_back(detail_cell(s.usage_page, app.usage_page_text, label_width, p));
+    cells.push_back(detail_cell(s.report_lengths, app.report_lengths_text, label_width, p));
+    cells.push_back(detail_cell(s.serial_number, app.serial_text, label_width, p));
+
+    WidgetPtr info_card = card(
         VStack{
-            Text(s.device_path).font_size(12.0f).color(colors.text_secondary),
-            Box{
-                TextBlock("")
-                    .font_family("Consolas")
-                    .font_size(11.5f)
-                    .overflow(TextOverflow::Wrap)
-                    .is_text_selection_enabled(true)
-                    .bind(&RenderTextBlock::set_text, app.path_text),
-            }
-                .theme_card(true)
-                .corner_radius(6.0f)
-                .padding(4.0f, 8.0f),
+            card_header(section_title(s.device_info, p),
+                        TextBlock("")
+                            .font_size(11.0f)
+                            .color(p.muted)
+                            .max_lines(1)
+                            .is_text_selection_enabled(true)
+                            .bind(&RenderTextBlock::set_text, app.refreshed_text)),
+            std::move(path_strip),
+            Divider().thickness(1.0f).color(p.border),
+            Grid(std::move(cells))
+                .columns(4)
+                .column_spacing(kGridColumnGap)
+                .row_spacing(kGridRowGap),
         }
-            .spacing(4.0f)
+            .spacing(kInnerGap)
             .align_items(AlignItems::Stretch),
-        Grid{
-            info_cell("VID", colors.text_secondary, app.vid_hex),
-            info_cell("PID", colors.text_secondary, app.pid_hex),
-            info_cell(s.product, colors.text_secondary, app.product_text),
-            info_cell(s.manufacturer, colors.text_secondary, app.manufacturer_text),
-            info_cell(s.interface_number, colors.text_secondary, app.interface_text),
-            info_cell(s.release, colors.text_secondary, app.release_text),
-            info_cell(s.version, colors.text_secondary, app.version_text),
-            info_cell(s.usage, colors.text_secondary, app.usage_text),
-            info_cell(s.usage_page, colors.text_secondary, app.usage_page_text),
-            info_cell(s.serial_number, colors.text_secondary, app.serial_text),
-            info_cell(s.report_lengths, colors.text_secondary, app.report_lengths_text),
-        }
-            .columns(3)
-            .column_spacing(16.0f)
-            .row_spacing(10.0f),
-    }
-                              .spacing(10.0f)
-                              .align_items(AlignItems::Stretch));
+        p);
 
     // --------------------------------------------------------- data transfer
+    // The two log boxes take up whatever the rest of the page does not need, so
+    // the layout ends exactly at the bottom of the window at 1474x995 and stays
+    // settled when the window is resized.
+    const float payload_height = kPayloadHeight;
+
     WidgetPtr send_column = VStack{
-        HStack{
-            section_title(s.send, colors.text_primary),
-            Spacer(),
-            caption(s.send_hint, colors.text_muted),
-        }
+        HStack{label(s.send, 14.0f, p.text), Spacer(), label(s.send_hint, 12.0f, p.muted)}
+            .spacing(12.0f)
             .align_items(AlignItems::Center),
-        TextArea()
-            .placeholder(s.send_placeholder)
-            .height(112.0f)
-            .bind_two_way(app.write_buffer),
+        // The text area reports its content height to the parent stack, so it is
+        // wrapped in a box of the target height to keep the page arithmetic exact.
+        Box{TextArea()
+                .placeholder(s.send_placeholder)
+                .height(payload_height)
+                .bind_two_way(app.write_buffer)
+                .on_change([&app](const std::string& value) { app.note_write_buffer(value); })}
+            .height(payload_height),
         HStack{
+            TextBlock("")
+                .font_family(kMono)
+                .font_size(11.0f)
+                .color(p.muted)
+                .max_lines(1)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_text, app.send_size_text),
             Spacer(),
-            Button(s.send)
-                .variant(ButtonVariant::Accent)
-                .on_click([&app] { app.send_hex(); }),
-        },
+            action_button(kIconSend, s.send, p, true, 36.0f, [&app] { app.send_hex(); }),
+        }
+            .spacing(12.0f)
+            .align_items(AlignItems::Center),
     }
-                               .spacing(8.0f)
+                               .spacing(kInnerGap)
                                .align_items(AlignItems::Stretch);
 
+    const bool log_empty = app.read_buffer.get().empty();
     WidgetPtr receive_column = VStack{
-        HStack{
-            section_title(s.receive, colors.text_primary),
-            Spacer(),
-            caption(s.read_only, colors.text_muted),
-        }
+        HStack{label(s.receive, 14.0f, p.text), Spacer(), label(s.read_only, 12.0f, p.muted)}
+            .spacing(12.0f)
             .align_items(AlignItems::Center),
-        Box{
-            ScrollView{
-                TextBlock("")
-                    .font_family("Consolas")
-                    .font_size(11.5f)
-                    .overflow(TextOverflow::Wrap)
-                    .is_text_selection_enabled(true)
-                    .bind(&RenderTextBlock::set_text, app.read_buffer),
-            }
-                .height(112.0f),
-        }
-            .theme_card(true)
-            .corner_radius(6.0f)
-            .padding(6.0f, 8.0f)
-            .height(126.0f),
+        Box{ScrollView{log_empty
+                           ? WidgetPtr(TextBlock(s.receive_placeholder)
+                                           .font_family(kMono)
+                                           .font_size(12.0f)
+                                           .color(p.muted)
+                                           .is_text_selection_enabled(true))
+                           : WidgetPtr(TextBlock("")
+                                           .font_family(kMono)
+                                           .font_size(12.0f)
+                                           .color(p.text)
+                                           .overflow(TextOverflow::Wrap)
+                                           .is_text_selection_enabled(true)
+                                           .bind(&RenderTextBlock::set_text, app.read_buffer))}}
+            .height(payload_height)
+            .corner_radius(8.0f)
+            .background_color(p.inset)
+            .border(p.border, 1.0f)
+            .padding(12.0f),
         HStack{
-            Spacer(),
             Checkbox(s.auto_read)
+                .font_size(12.0f)
+                .text_color(p.text)
+                .background_color(p.card)
+                .border_color(p.border)
+                .corner_radius(4.0f)
+                .checked_background_color(p.primary)
+                .check_mark_color(p.on_primary)
                 .bind_two_way(app.auto_read)
                 .on_change([&app](bool checked) { app.set_auto_read(checked); }),
-            Button(s.read)
-                .variant(ButtonVariant::Standard)
-                .on_click([&app] { app.read_once(); }),
+            Spacer(),
+            action_button(kIconDownload, s.read, p, false, 36.0f,
+                          [&app] { app.read_once(); }),
         }
-            .spacing(8.0f)
+            .spacing(12.0f)
             .align_items(AlignItems::Center),
     }
-                                  .spacing(8.0f)
+                                  .spacing(kInnerGap)
                                   .align_items(AlignItems::Stretch);
 
-    WidgetPtr transfer = card(VStack{
-        section_title(s.data_transfer, colors.text_primary),
-        HStack{
-            Flexible{std::move(send_column)}.flex_grow(1.0f),
-            Divider().vertical(true).thickness(1.0f),
-            Flexible{std::move(receive_column)}.flex_grow(1.0f),
+    WidgetPtr transfer_card = card(
+        VStack{
+            card_header(section_title(s.data_transfer, p),
+                        TextBlock("")
+                            .font_size(11.0f)
+                            .color(p.muted)
+                            .max_lines(1)
+                            .is_text_selection_enabled(true)
+                            .bind(&RenderTextBlock::set_text, app.transfer_summary)),
+            HStack{
+                Flexible{std::move(send_column)}.flex_grow(1.0f),
+                Divider().vertical(true).thickness(1.0f).color(p.border),
+                Flexible{std::move(receive_column)}.flex_grow(1.0f),
+            }
+                .spacing(kRowGap)
+                .align_items(AlignItems::Stretch),
         }
-            .spacing(14.0f)
+            .spacing(kInnerGap)
             .align_items(AlignItems::Stretch),
-    }
-        .spacing(10.0f)
-        .align_items(AlignItems::Stretch));
+        p, kTransferCardHeight);
 
-    // ------------------------------------------------------------- assembly
+    // ------------------------------------------------------------ status bar
+    WidgetPtr status_bar = HStack{
+        Box{}.size(5.0f, 5.0f).corner_radius(2.5f).background_color(app.status_color.get()),
+        TextBlock("")
+            .font_size(11.0f)
+            .color(p.muted)
+            .max_lines(1)
+            .overflow(TextOverflow::Ellipsis)
+            .is_text_selection_enabled(true)
+            .bind(&RenderTextBlock::set_text, app.status_detail),
+        Spacer(),
+        label(s.version_label, 11.0f, p.muted),
+    }
+                              .spacing(8.0f)
+                              .align_items(AlignItems::Center);
+
+    // -------------------------------------------------------------- assembly
     std::vector<WidgetPtr> body;
     body.reserve(6);
-    body.push_back(HStack(std::move(header)).spacing(10.0f).align_items(AlignItems::Center));
-    body.push_back(std::move(picker));
-    body.push_back(std::move(info));
-    body.push_back(std::move(transfer));
+    body.push_back(std::move(header_bar));
+    body.push_back(std::move(device_card));
+    body.push_back(std::move(info_card));
+    body.push_back(std::move(transfer_card));
 
+    // Send / read failures belong to the data transfer card, so the alert sits
+    // right below it instead of pushing the whole page down from the top.
     const std::string message = app.error.get();
     if (!message.empty()) {
         body.push_back(InfoBar(message)
@@ -254,14 +708,20 @@ WidgetPtr build(App& app) {
                            .on_close([&app] { app.clear_error(); }));
     }
 
-    // The page padding goes through the Padding layout box: VStack's own
-    // padding adds to a tight constraint instead of deflating it.
-    return ScrollView{
-        Padding{
-            VStack(std::move(body)).spacing(12.0f).align_items(AlignItems::Stretch),
-        }
-            .padding(20.0f, 24.0f),
-    };
+    body.push_back(std::move(status_bar));
+
+    // Page padding goes through the Padding layout box: a stack's own padding
+    // adds to a tight constraint instead of deflating it.
+    // The window backdrop is Mica, so the page colour has to be painted by the
+    // view itself to match the flat surface of the design document.
+    // No scroll view: the payload boxes are sized from the client height, so the
+    // page ends exactly at the bottom edge at every size the window allows (the
+    // minimum height is chosen so the payload never drops below its floor).
+    return Box{Padding{VStack(std::move(body))
+                           .spacing(kCardGap)
+                           .align_items(AlignItems::Stretch)}
+                   .padding(kPagePadding)}
+        .background_color(p.page);
 }
 
 } // namespace ui

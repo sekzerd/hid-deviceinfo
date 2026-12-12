@@ -18,6 +18,48 @@ WinUI 3 / Fluent 2 风格的 C++20 声明式 UI 框架）绘制，HID 访问全�
 - 浅色/深色主题（首次运行跟随系统深色设置）、中英文界面，均写入配置文件。
 - `--dump-devices`：命令行列出所有 HID collection 后退出，便于排查枚举问题。
 
+## 界面
+
+界面按设计文档 `Untitled.fig`（"10 · 主窗口" 画板 + Colour / Type / Space / Icons 规范板）
+还原：窗口 1180×662（客户区，宽度取自设计稿，高度等于内容实际高度，避免状态栏下面留一条
+空带），页面内边距 12、卡片间距 10、卡片内边距 12，卡片白底 + 1px `#D0D5DB` 描边 +
+12 px 圆角，图标为 Lucide 线条图标（24 viewBox、1.5 px 描边、圆头）。
+
+所有间距都是 `src/app/ui_main.cpp` 顶部那组 `kPagePadding / kCardGap / kCardPadding /
+kInnerGap / kHeaderPadding / kRowGap / kGridColumnGap / kGridRowGap` 常量，想整体收紧或
+放松只改这一处即可（设计稿用的是 16/12 节奏，这里统一收了一档）。
+
+从上到下五段：
+
+| 区域 | 内容 |
+| --- | --- |
+| 页头 | 主色方形图标 + 标题/副标题，右侧「已连接」胶囊、语言切换、主题切换 |
+| 设备栏 | 设备下拉框、重新加载、VID/PID 过滤框、「查找设备」主按钮 |
+| 设备信息 | 刷新时间、设备路径（可一键复制）、4 列 × 3 行字段网格 |
+| 数据传输 | 发送/接收双栏，各自带字节计数与操作按钮；收发失败的提示就显示在这张卡片正下方 |
+| 状态栏 | 状态点 + 状态文案，右侧版本号 |
+
+页头左侧与窗口标题栏都使用应用图标 `src/app/icon.ico`（资源 ID `IDI_APPICON`），
+任务栏/Alt-Tab 的图标也指向它；图标只在启动时解码一次，页头用 `Image` 画，标题栏用
+`titlebar().set_icon_painter()` 画（KerneTile 的标题栏默认画的是框架占位徽标）。
+
+按钮的悬停/按下色全部来自设计 token：主按钮悬停用 `Primary hover`（浅色主题变深、深色
+主题变浅）、按下再深一档；次级按钮悬停用 `Surface`。KerneTile 内置 variant 自带一套
+WinUI 的悬停色（次级按钮悬停是 #F9F9F9@50%，会把主色按钮洗成白色），所以每个按钮都
+显式给了 `hover_color` / `active_color`。
+
+界面（标题、字段名、字段值、设备路径、状态栏、日志）全部可以鼠标选中并 Ctrl+C 复制：
+显示文本用的是支持选区的 `TextBlock`，按钮标题仍是不可选中的 `Text`，否则点按钮会变成拉选区。
+主题按钮显示「点一下会切到的那个模式」的图标：浅色主题显示月亮，深色主题显示太阳。
+
+配色、字号、间距与圆角全部来自设计文档的 token，浅色与深色两套在
+`src/app/ui_main.cpp` 的 `palette()` / `theme()` 里各写一次（`theme()` 同时把这些
+颜色灌进 KTUI 主题，让下拉框、输入框、滚动条等原生控件跟着变）。
+
+设计文档里的英文文案按文档要求写成中文；中英文案都在 `resources/i18n/*.txt`。
+**改完文案要 `touch src/app/app.rc` 再构建**——资源编译器把两个 txt 以 RCDATA 内嵌，
+xmake 不跟踪这条依赖，否则界面会继续显示旧字符串。
+
 ## 构建
 
 依赖：
@@ -40,6 +82,27 @@ xmake f -m debug               # 切换到 Debug
 xmake 在源码缺失时会直接提示先运行该脚本。
 
 产物：`build/bin/hid_deviceinfo.exe`。使用静态 CRT，无 VC++ 运行库依赖。
+
+## 编辑器（clangd）
+
+项目不是 CMake 工程，clangd 需要 xmake 导出的编译数据库，否则所有 `#include "app/..."`、
+`#include <ktui/...>` 都解析不到，跳转和补全都失效：
+
+```sh
+xmake project -k compile_commands --lsp=clangd build/clangd
+```
+
+- 产物是 `build/clangd/compile_commands.json`（141 个 TU，已被 `.gitignore` 忽略）。
+  `--lsp=clangd` 让 xmake 把它自己的 include 目录、宏（`_HAS_EXCEPTIONS=0` 等）写成
+  clang 可解析的形式，并顺带注入 MSVC 与 Windows SDK 的系统头路径。
+- `.clangd` 只做两件事：把 `CompilationDatabase` 指到上面那个目录，以及对齐
+  `-fms-compatibility-version`（决定 `_MSC_VER`）。编辑器不需要额外参数，Zed/VS Code
+  的 clangd 都会读到项目根的 `.clangd`。
+- **改了 `xmake.lua`、增删源文件、切换 debug/release 之后要重跑一次上条命令**，否则
+  新文件没有编译命令（跳转失效），旧条目也会指向过期的 `-I`。
+- 跳转到别的 `.cpp` 里的定义依赖后台索引，首次打开项目要等索引建完（本机约 1~2 分钟，
+  缓存在 `%LOCALAPPDATA%\clangd\index`，之后秒开）。可以拿
+  `clangd --check=src/main.cpp` 自检：结尾必须打印 `All checks completed, 0 errors`。
 
 ## 目录结构
 

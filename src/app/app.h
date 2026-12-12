@@ -47,7 +47,13 @@ public:
     void set_auto_read(bool enabled);
     void toggle_theme();
     void toggle_language();
+    // The language picker selects an entry instead of toggling.
+    void set_language(bool chinese);
+    // Client height in DIP, so the view can size the log area to the window.
+    [[nodiscard]] float client_height() const;
     void clear_error();
+    // Keeps the "n B" payload counter in sync with the send box.
+    void note_write_buffer(const std::string& value);
 
     // ---- read-only state used while building the view ----------------------
     [[nodiscard]] const i18n::Strings& strings() const;
@@ -70,6 +76,10 @@ public:
     ktui::Property<std::string> usage_page_text;
     ktui::Property<std::string> report_lengths_text;
     ktui::Property<std::string> status_text;
+    ktui::Property<std::string> status_detail;
+    ktui::Property<std::string> refreshed_text;
+    ktui::Property<std::string> transfer_summary;
+    ktui::Property<std::string> send_size_text;
     ktui::Property<ktui::Color> status_color;
     ktui::Property<std::string> vid_input;
     ktui::Property<std::string> pid_input;
@@ -113,6 +123,9 @@ private:
     bool shutting_down_{false};
     bool error_is_warning_{false};
     std::atomic<bool> rebuild_pending_{false};
+    float last_resize_height_{0.0f};
+    std::size_t out_bytes_{0};
+    std::size_t in_bytes_{0};
 };
 
 #endif // APP_H

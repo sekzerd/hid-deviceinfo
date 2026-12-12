@@ -85,6 +85,12 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(app_subtitle);
     HID_I18N_FIELD(status_connected);
     HID_I18N_FIELD(status_disconnected);
+    HID_I18N_FIELD(status_ready);
+    HID_I18N_FIELD(status_idle);
+    HID_I18N_FIELD(refreshed_at);
+    HID_I18N_FIELD(language_name);
+    HID_I18N_FIELD(receive_placeholder);
+    HID_I18N_FIELD(version_label);
     HID_I18N_FIELD(reload);
     HID_I18N_FIELD(find_device);
     HID_I18N_FIELD(device_info);

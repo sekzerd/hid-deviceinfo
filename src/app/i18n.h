@@ -16,6 +16,12 @@ struct Strings {
     std::string app_subtitle;
     std::string status_connected;
     std::string status_disconnected;
+    std::string status_ready;
+    std::string status_idle;
+    std::string refreshed_at;
+    std::string language_name;
+    std::string receive_placeholder;
+    std::string version_label;
     std::string reload;
     std::string find_device;
     std::string device_info;
