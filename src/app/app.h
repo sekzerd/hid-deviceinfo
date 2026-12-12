@@ -59,6 +59,9 @@ public:
     void clear_read();
     // Writes both logs to a text file chosen in a save dialog.
     void save_transfer_log();
+    // Asks the GitHub releases API for the newest published tag and reports the
+    // result in a dialog. Runs the request on its own thread.
+    void check_for_update();
     void set_auto_read(bool enabled);
     void toggle_theme();
     void toggle_language();
@@ -76,6 +79,9 @@ public:
     [[nodiscard]] int selected_row() const { return selected_row_; }
     [[nodiscard]] ktui::ObservableList<TransferEntry>& sent_log() { return sent_log_; }
     [[nodiscard]] ktui::ObservableList<TransferEntry>& received_log() { return recv_log_; }
+    // "0.2.0": the version the build reports, taken from the i18n version label.
+    [[nodiscard]] std::string current_version() const;
+    [[nodiscard]] bool update_check_running() const { return update_running_; }
 
     // ---- bound properties ---------------------------------------------------
     ktui::Property<std::string> path_text;
@@ -117,6 +123,8 @@ private:
     // every time a write or a read failed.
     void notify(std::string message, ktui::ToastSeverity severity);
     void fail(std::string message, bool warning = false);
+    void finish_update_check(bool ok, std::string version, std::string url,
+                             std::string error);
 
     // ---- device I/O thread -------------------------------------------------
     // Every read and write runs on one dedicated thread. The UI thread only
@@ -159,6 +167,8 @@ private:
     bool started_{false};
     bool shutting_down_{false};
     std::atomic<bool> rebuild_pending_{false};
+    std::thread update_thread_;
+    bool update_running_{false};
     float last_resize_height_{0.0f};
     std::size_t out_bytes_{0};
     std::size_t in_bytes_{0};

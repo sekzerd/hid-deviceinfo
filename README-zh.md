@@ -21,6 +21,8 @@ WinUI 3 / Fluent 2 风格的 C++20 声明式 UI 框架）绘制，HID 访问全�
   分节，按时间正序）。
 - 错误、警告与保存结果以 WinUI 悬浮通知（toast）显示在窗口右上角，不占布局、自动消失。
 - 浅色/深色主题（首次运行跟随系统深色设置）、中英文界面，均写入配置文件。
+- 状态栏左侧「版本更新」：弹窗显示当前版本与 GitHub 上的最新版本（release 与 tag 取较高者），
+  有新版本时可以直接打开发布页。
 - `--dump-devices`：命令行列出所有 HID collection 后退出，便于排查枚举问题。
 
 ## 界面
@@ -76,6 +78,9 @@ xmake 不跟踪这条依赖，否则界面会继续显示旧字符串。
 - xmake 2.9+
 - git（首次构建时拉取第三方源码）
 - python 3（运行 `scripts/fetch-deps.py`）
+
+第三方**包**由 xmake 自己下载，不需要手动准备：`cpp20-http-client 2025.07.24`（版本更新用的
+跨平台 HTTP 客户端，有预编译产物）。
 
 ```sh
 python scripts/fetch-deps.py   # 首次构建前：拉取第三方源码
@@ -138,6 +143,7 @@ src/hid/hidpp_bridge.cpp  hidpp 的异常边界，唯一开启 C++ 异常的 TU
 src/app/app.h/.cpp        应用状态与行为：枚举、打开设备、I/O 线程、主题、语言
 src/app/app_config.h/.cpp 配置持久化（INI）
 src/app/i18n.h/.cpp       从 RCDATA 资源加载文案表
+src/app/update_check.h/.cpp  版本更新：GitHub release / tag 查询（唯一开异常的第二个 TU）
 src/app/ui.h
 src/app/ui_main.cpp       KTUI 控件树
 src/app/app.rc            图标、版本信息、内嵌 i18n 文本

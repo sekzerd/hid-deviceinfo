@@ -126,6 +126,16 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(err_empty_hex);
     HID_I18N_FIELD(err_write_failed);
     HID_I18N_FIELD(err_read_failed);
+    HID_I18N_FIELD(check_update);
+    HID_I18N_FIELD(update_checking);
+    HID_I18N_FIELD(update_title);
+    HID_I18N_FIELD(current_version);
+    HID_I18N_FIELD(latest_version);
+    HID_I18N_FIELD(update_available);
+    HID_I18N_FIELD(update_is_latest);
+    HID_I18N_FIELD(update_failed);
+    HID_I18N_FIELD(open_release_page);
+    HID_I18N_FIELD(close_button);
     HID_I18N_FIELD(err_save_failed);
     HID_I18N_FIELD(err_nothing_to_save);
 #undef HID_I18N_FIELD

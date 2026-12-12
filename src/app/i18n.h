@@ -57,6 +57,16 @@ struct Strings {
     std::string err_empty_hex;
     std::string err_write_failed;
     std::string err_read_failed;
+    std::string check_update;
+    std::string update_checking;
+    std::string update_title;
+    std::string current_version;
+    std::string latest_version;
+    std::string update_available;
+    std::string update_is_latest;
+    std::string update_failed;
+    std::string open_release_page;
+    std::string close_button;
     std::string err_save_failed;
     std::string err_nothing_to_save;
 };

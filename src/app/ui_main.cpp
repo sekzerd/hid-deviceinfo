@@ -12,6 +12,7 @@
 #include "app/ui.h"
 
 #include "app/app.h"
+#include "app/update_check.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -409,6 +410,17 @@ WidgetPtr log_panel(ObservableList<TransferEntry>& log, float height, const Pale
         });
 }
 
+// One "label / value" line inside the update dialog.
+WidgetPtr dialog_row(const std::string& name, const std::string& value, const Color& value_color,
+                     const Palette& p) {
+    return HStack{
+        Box{label(name, 12.0f, p.muted)}.width(112.0f),
+        Flexible{label(value, 12.0f, value_color)}.flex_shrink(1.0f),
+    }
+        .spacing(8.0f)
+        .align_items(AlignItems::Center);
+}
+
 } // namespace
 
 std::shared_ptr<ImageBuffer> app_icon() {
@@ -756,6 +768,16 @@ WidgetPtr build(App& app) {
             .is_text_selection_enabled(true)
             .bind(&RenderTextBlock::set_text, app.status_detail),
         Spacer(),
+        // Update check sits left of the version label it talks about.
+        Box{HStack{icon(kIconRefresh, 11.0f, p.primary),
+                   caption(app.update_check_running() ? s.update_checking : s.check_update, 11.0f,
+                           p.primary)}
+                .spacing(6.0f)
+                .align_items(AlignItems::Center)}
+            .alignment(Alignment::center())
+            .corner_radius(4.0f)
+            .padding(0.0f, 6.0f)
+            .on_click([&app] { app.check_for_update(); }),
         label(s.version_label, 11.0f, p.muted),
     }
                               .spacing(8.0f)
@@ -784,6 +806,44 @@ WidgetPtr build(App& app) {
                            .align_items(AlignItems::Stretch)}
                    .padding(kPagePadding)}
         .background_color(p.page);
+}
+
+WidgetPtr update_dialog_content(App& app, const std::string& current, const std::string& latest,
+                                bool check_ok, const std::string& error) {
+    const i18n::Strings& s = app.strings();
+    const Palette p = palette(Application::instance().current_theme().is_dark);
+
+    const bool newer = check_ok && update_check::is_newer(latest, current);
+
+    std::string verdict;
+    Color verdict_color = p.success;
+    if (!check_ok) {
+        verdict = error.empty() ? std::string(s.update_failed)
+                                : std::string(s.update_failed) + ": " + error;
+        verdict_color = p.danger;
+    } else if (newer) {
+        verdict = s.update_available;
+        verdict_color = p.primary;
+    } else {
+        verdict = s.update_is_latest;
+        verdict_color = p.success;
+    }
+
+    const std::string shown_latest = check_ok ? "v" + latest : std::string(s.no_device);
+
+    return VStack{
+        dialog_row(s.current_version, "v" + current, p.text, p),
+        dialog_row(s.latest_version, shown_latest, p.text, p),
+        Divider().thickness(1.0f).color(p.border),
+        // Wrapped: a network error message can be longer than the dialog.
+        TextBlock(verdict)
+            .font_size(12.0f)
+            .color(verdict_color)
+            .overflow(TextOverflow::Wrap)
+            .is_text_selection_enabled(true),
+    }
+        .spacing(kInnerGap)
+        .align_items(AlignItems::Stretch);
 }
 
 } // namespace ui

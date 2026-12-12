@@ -30,6 +30,10 @@ add_rules("mode.debug", "mode.release")
 local KERNETILE_REF = "v2.7.0"
 local HIDPP_REF = "v1.0.0"
 
+-- The update check talks to the GitHub API through a portable HTTP client; the
+-- package is fetched by xmake (xrepo) instead of being vendored.
+add_requires("cpp20-http-client 2025.07.24")
+
 local third_party_root = path.join(os.projectdir(), "build", "third_party")
 local KERNETILE = path.join(third_party_root, "KerneTile")
 local HIDPP = path.join(third_party_root, "hidpp")
@@ -150,16 +154,35 @@ target("hidpp_bridge")
 target_end()
 
 -- ============================================================================
+-- update_check: GitHub release lookup
+-- ============================================================================
+
+-- cpp20-http-client reports failures by throwing, so this translation unit is the
+-- second (and last) one built with exceptions on; everything it returns to the UI
+-- is plain data.
+target("update_check")
+    set_kind("static")
+    set_exceptions("cxx")
+    add_packages("cpp20-http-client", {public = true})
+    add_files("src/app/update_check.cpp")
+    add_includedirs("src", {public = true})
+    add_defines("_HAS_EXCEPTIONS=0", "_HAS_STATIC_RTTI=0", "_CRT_SECURE_NO_WARNINGS")
+    add_cxflags("/utf-8", "/bigobj", "/W3", "/GR-")
+target_end()
+
+-- ============================================================================
 -- The application
 -- ============================================================================
 
 target("hid_deviceinfo")
     set_kind("binary")
-    add_deps("ktui", "hidpp_bridge")
+    add_deps("ktui", "hidpp_bridge", "update_check")
     add_files(
         "src/main.cpp",
         "src/app/*.cpp",
         "src/app/app.rc")
+    -- built by the update_check target, which needs exceptions enabled
+    remove_files("src/app/update_check.cpp")
     add_includedirs("src", {public = true})
     add_defines("_HAS_EXCEPTIONS=0", "_HAS_STATIC_RTTI=0", "NOMINMAX", "WIN32_LEAN_AND_MEAN")
     set_exceptions("none")

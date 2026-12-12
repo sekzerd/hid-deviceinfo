@@ -4,6 +4,7 @@
 #include <ktui/ktui.hpp>
 
 #include <memory>
+#include <string>
 
 class App;
 
@@ -21,6 +22,12 @@ std::shared_ptr<ktui::ImageBuffer> app_icon();
 // Builds the whole window content from the current state. Called again every
 // time the device list, the language or the theme changes.
 ktui::WidgetPtr build(App& app);
+
+// Body of the update-check dialog: the version this build reports, the newest one
+// published on GitHub, and the verdict (or the reason the check failed).
+ktui::WidgetPtr update_dialog_content(App& app, const std::string& current,
+                                      const std::string& latest, bool check_ok,
+                                      const std::string& error);
 
 } // namespace ui
 

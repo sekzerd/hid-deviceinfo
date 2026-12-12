@@ -25,6 +25,9 @@ through [hidpp](https://github.com/sekzerd/hidpp), and the build system is xmake
   window, floating above the page and disappearing on their own.
 - Light/dark theme (follows the system dark-mode setting on first run) and English/Chinese
   UI; both are persisted.
+- "Updates" next to the version in the status bar: a dialog shows the version this build
+  reports and the newest version on GitHub (the higher of the published release and the
+  newest tag), with a button that opens the release page when something is newer.
 - `--dump-devices`: prints every HID collection and exits, which makes enumeration
   problems easy to diagnose.
 
@@ -91,6 +94,10 @@ Requirements:
 - xmake 2.9+
 - git (the first build fetches the third party sources)
 - python 3 (to run `scripts/fetch-deps.py`)
+
+Third party **packages** are downloaded by xmake itself, nothing to prepare by hand:
+`cpp20-http-client 2025.07.24` (the portable HTTP client behind the update check, ships
+prebuilt artifacts).
 
 ```sh
 python scripts/fetch-deps.py   # once, before the first build: fetch third party sources
@@ -159,6 +166,7 @@ src/hid/hidpp_bridge.cpp  the hidpp exception boundary, the only TU with C++ exc
 src/app/app.h/.cpp        app state and behaviour: enumerate, open, I/O thread, theme, language
 src/app/app_config.h/.cpp INI configuration
 src/app/i18n.h/.cpp       loads the string tables from RCDATA
+src/app/update_check.h/.cpp  update check: GitHub release / tag lookup (second TU with exceptions)
 src/app/ui.h
 src/app/ui_main.cpp       the KTUI widget tree
 src/app/app.rc            icon, version info, embedded i18n tables

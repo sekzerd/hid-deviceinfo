@@ -2,10 +2,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include "app/app.h"
 
 #include "app/ui.h"
+#include "app/update_check.h"
 
 #include <algorithm>
 #include <cctype>
@@ -217,6 +219,39 @@ bool write_utf8_file(const std::string& utf8_path, const std::string& text, std:
     return ok;
 }
 
+// Hands a URL to the shell: the update dialog links to the release page.
+void open_in_browser(const std::string& url) {
+    if (url.empty()) {
+        return;
+    }
+    const int size = MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, nullptr, 0);
+    if (size <= 0) {
+        return;
+    }
+    std::wstring wide(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, wide.data(), size);
+    ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// "0.2.0" out of "HID Tool v0.2.0": the first run of digits and dots.
+std::string version_from_label(const std::string& label) {
+    std::size_t begin = std::string::npos;
+    for (std::size_t i = 0; i < label.size(); ++i) {
+        if (label[i] >= '0' && label[i] <= '9') {
+            begin = i;
+            break;
+        }
+    }
+    if (begin == std::string::npos) {
+        return {};
+    }
+    std::size_t end = begin;
+    while (end < label.size() && ((label[end] >= '0' && label[end] <= '9') || label[end] == '.')) {
+        ++end;
+    }
+    return label.substr(begin, end - begin);
+}
+
 std::string bytes_summary(std::size_t out, std::size_t in) {
     return "OUT " + std::to_string(out) + " B  ·  IN " + std::to_string(in) + " B";
 }
@@ -273,6 +308,13 @@ void App::shutdown() {
         return;
     }
     shutting_down_ = true;
+
+    // The check uses short HTTP timeouts, so joining here cannot block for long.
+    if (update_thread_.joinable()) {
+        update_thread_.join();
+    }
+    update_running_ = false;
+
     close_device();
 
     config_.vid = vid_input.get();
@@ -772,6 +814,63 @@ bool App::write_log_file(const std::string& path, std::string* error) {
     write_section(s.receive, recv_log_);
 
     return write_utf8_file(path, text, error);
+}
+
+std::string App::current_version() const {
+    return version_from_label(strings().version_label);
+}
+
+// The HTTP request is blocking, so it runs on its own thread; the result comes
+// back through the dispatcher and is shown in a ContentDialog.
+void App::check_for_update() {
+    if (update_running_) {
+        return;
+    }
+    if (update_thread_.joinable()) {
+        update_thread_.join();
+    }
+    update_running_ = true;
+    schedule_rebuild();  // the status bar chip switches to "checking..."
+
+    update_thread_ = std::thread([this] {
+        // The release API alone would report an old version while a newer tag is
+        // already pushed, so both lists are consulted.
+        const update_check::Result result = update_check::fetch_newest(
+            "https://api.github.com/repos/sekzerd/hid-deviceinfo/releases/latest",
+            "https://api.github.com/repos/sekzerd/hid-deviceinfo/tags?per_page=100",
+            "https://github.com/sekzerd/hid-deviceinfo/releases");
+        const bool ok = result.ok;
+        std::string version = result.version;
+        std::string url = result.url;
+        std::string error = result.error;
+        ui_.dispatcher().post_task([this, ok, version, url, error] {
+            if (shutting_down_) {
+                return;
+            }
+            finish_update_check(ok, version, url, error);
+        });
+    });
+}
+
+void App::finish_update_check(bool ok, std::string version, std::string url, std::string error) {
+    update_running_ = false;
+    schedule_rebuild();
+
+    const i18n::Strings& s = strings();
+
+    ktui::ContentDialog dialog(s.update_title);
+    dialog.content_widget(ui::update_dialog_content(*this, current_version(), version, ok, error))
+        .width(440.0f)
+        .close_button_text(s.close_button);
+    if (ok && !url.empty()) {
+        dialog.primary_button_text(s.open_release_page);
+    }
+    dialog.on_result([url](ktui::ContentDialogResult result) {
+        if (result == ktui::ContentDialogResult::Primary) {
+            open_in_browser(url);
+        }
+    });
+    dialog.show();
 }
 
 void App::toggle_theme() {
