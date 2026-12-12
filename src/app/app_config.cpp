@@ -193,8 +193,6 @@ void parse_ini(const std::string& text, AppConfig* config) {
             config->pid = value;
         } else if (key == "write_buffer") {
             config->write_buffer = value;
-        } else if (key == "read_buffer") {
-            config->read_buffer = value;
         } else if (key == "dark_mode") {
             config->dark_mode = value == "true" || value == "1";
         } else if (key == "language") {
@@ -257,7 +255,6 @@ void AppConfig::save() const {
     text += "vid=" + escape(vid) + "\n";
     text += "pid=" + escape(pid) + "\n";
     text += "write_buffer=" + escape(write_buffer) + "\n";
-    text += "read_buffer=" + escape(read_buffer) + "\n";
     text += std::string("dark_mode=") + (dark_mode ? "true" : "false") + "\n";
     text += "language=" + escape(language) + "\n";
 

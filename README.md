@@ -1,172 +1,222 @@
 # hid-deviceinfo
 
-一款用于查看 USB HID 设备信息并调试报告收发的 Windows 小工具。
+[English](README.md) · [简体中文](README-zh.md)
 
-界面由 [KerneTile](https://github.com/Laster-dev/KerneTile)（KerneTile Core + KTUI，
-WinUI 3 / Fluent 2 风格的 C++20 声明式 UI 框架）绘制，HID 访问全部走
-[hidpp](https://github.com/sekzerd/hidpp)，构建系统为 xmake。
+A small Windows tool for inspecting USB HID devices and debugging report transfers.
 
-## 功能
+The UI is drawn with [KerneTile](https://github.com/Laster-dev/KerneTile) (KerneTile Core +
+KTUI, a C++20 declarative UI framework in the WinUI 3 / Fluent 2 style), all HID access goes
+through [hidpp](https://github.com/sekzerd/hidpp), and the build system is xmake.
 
-- 枚举系统中所有 HID collection，下拉框里按 `VID:PID 产品名 [usagePage:usage] #接口号` 展示。
-- 手动重新加载，或按 VID / PID 过滤查找（十六进制，支持 `0x` 前缀）。
-- 设备信息：设备路径、VID、PID、产品名、制造商、接口号、bcdDevice、bcdHID、
-  usage、usage page、序列号、输入/输出/特性报告长度。
-- 数据收发：按 `0A 1B 2C` 形式发送输出报告；读取输入报告并以十六进制逐行追加；
-  支持「自动读取」后台轮询。
-- 出错时在窗口底部显示可关闭的 InfoBar（错误为红色，无设备等提示为黄色）。
-- 浅色/深色主题（首次运行跟随系统深色设置）、中英文界面，均写入配置文件。
-- `--dump-devices`：命令行列出所有 HID collection 后退出，便于排查枚举问题。
+## Features
 
-## 界面
+- Enumerates every HID collection on the system; the picker shows
+  `VID:PID product [usagePage:usage] #interface`.
+- Reload on demand, or filter by VID / PID (hex, optional `0x` prefix).
+- Device info: device path, VID, PID, product, manufacturer, interface number, bcdDevice,
+  bcdHID, usage, usage page, serial number, input/output/feature report lengths.
+- Transfers: send output reports as `0A 1B 2C`; read input reports, with background
+  polling behind the "auto read" switch.
+- Both directions are lists: every entry carries an `HH:MM:SS.mmm` timestamp and its byte
+  count, newest first, and the receive log clears with one click.
+- "Save" exports both logs to a txt file (timestamped file name; device path, export time
+  and one section per direction, oldest entry first).
+- Errors, warnings and save results appear as WinUI toasts in the top right corner of the
+  window, floating above the page and disappearing on their own.
+- Light/dark theme (follows the system dark-mode setting on first run) and English/Chinese
+  UI; both are persisted.
+- `--dump-devices`: prints every HID collection and exits, which makes enumeration
+  problems easy to diagnose.
 
-界面按设计文档 `Untitled.fig`（"10 · 主窗口" 画板 + Colour / Type / Space / Icons 规范板）
-还原：窗口 1180×662（客户区，宽度取自设计稿，高度等于内容实际高度，避免状态栏下面留一条
-空带），页面内边距 12、卡片间距 10、卡片内边距 12，卡片白底 + 1px `#D0D5DB` 描边 +
-12 px 圆角，图标为 Lucide 线条图标（24 viewBox、1.5 px 描边、圆头）。
+## UI
 
-所有间距都是 `src/app/ui_main.cpp` 顶部那组 `kPagePadding / kCardGap / kCardPadding /
-kInnerGap / kHeaderPadding / kRowGap / kGridColumnGap / kGridRowGap` 常量，想整体收紧或
-放松只改这一处即可（设计稿用的是 16/12 节奏，这里统一收了一档）。
+The layout follows the design document `Untitled.fig` (frame "10 · 主窗口" plus the Colour /
+Type / Space / Icons reference boards): a 982.7×752 DIP client area (1474×1128 physical
+pixels at 150%; the height equals the actual content height so the status bar does not leave
+an empty strip below), 12 px page padding, 10 px between cards, 12 px card padding, white
+cards with a 1 px `#D0D5DB` border and a 12 px radius, and Lucide outline icons (24 viewBox,
+1.5 px stroke, round caps).
 
-从上到下五段：
+All spacing lives in the `kPagePadding / kCardGap / kCardPadding / kInnerGap /
+kHeaderPadding / kRowGap / kGridColumnGap / kGridRowGap` constants at the top of
+`src/app/ui_main.cpp`; tightening or loosening the whole page means editing that one place
+(the design document uses a 16/12 rhythm, dialled one step tighter here). The transfer card
+has its own group, `kTransferGap / kSendInputHeight / kSendLogHeight / kReceiveLogHeight /
+kTransferHeaderHeight`, which together with the window height decides how many log rows fit.
 
-| 区域 | 内容 |
+Five bands, top to bottom:
+
+| Band | Content |
 | --- | --- |
-| 页头 | 主色方形图标 + 标题/副标题，右侧「已连接」胶囊、语言切换、主题切换 |
-| 设备栏 | 设备下拉框、重新加载、VID/PID 过滤框、「查找设备」主按钮 |
-| 设备信息 | 刷新时间、设备路径（可一键复制）、4 列 × 3 行字段网格 |
-| 数据传输 | 发送/接收双栏，各自带字节计数与操作按钮；收发失败的提示就显示在这张卡片正下方 |
-| 状态栏 | 状态点 + 状态文案，右侧版本号 |
+| Header | Accent square icon, title/subtitle; on the right the "connected" pill, the language picker and the theme toggle |
+| Device bar | Device picker, reload, VID/PID filter boxes, primary "Find device" button |
+| Device info | Refresh time, device path (one-click copy), 4 × 3 field grid |
+| Transfers | Two columns: on the left the send box, byte count, send button and send log; on the right the receive log with auto-read, clear and read; "Save" in the card header exports both logs to txt |
+| Status bar | Status dot and text on the left, version label on the right |
 
-页头左侧与窗口标题栏都使用应用图标 `src/app/icon.ico`（资源 ID `IDI_APPICON`），
-任务栏/Alt-Tab 的图标也指向它；图标只在启动时解码一次，页头用 `Image` 画，标题栏用
-`titlebar().set_icon_painter()` 画（KerneTile 的标题栏默认画的是框架占位徽标）。
+Both the header logo and the title bar use the application icon `src/app/icon.ico`
+(resource id `IDI_APPICON`), which also feeds the taskbar / Alt-Tab icon. The icon is decoded
+once at startup: the header draws it with an `Image`, the title bar with
+`titlebar().set_icon_painter()` (KerneTile's title bar draws its own placeholder emblem by
+default).
 
-按钮的悬停/按下色全部来自设计 token：主按钮悬停用 `Primary hover`（浅色主题变深、深色
-主题变浅）、按下再深一档；次级按钮悬停用 `Surface`。KerneTile 内置 variant 自带一套
-WinUI 的悬停色（次级按钮悬停是 #F9F9F9@50%，会把主色按钮洗成白色），所以每个按钮都
-显式给了 `hover_color` / `active_color`。
+Button hover and pressed colours come from the design tokens: primary buttons hover with
+`Primary hover` (darker in the light theme, lighter in the dark one) and press one step
+further; secondary buttons hover with `Surface`. KerneTile's built-in variants carry their
+own WinUI hover tints (the standard variant hovers to `#F9F9F9` at 50%, which washes a
+primary button out to white), so every button sets `hover_color` / `active_color`
+explicitly.
 
-界面（标题、字段名、字段值、设备路径、状态栏、日志）全部可以鼠标选中并 Ctrl+C 复制：
-显示文本用的是支持选区的 `TextBlock`，按钮标题仍是不可选中的 `Text`，否则点按钮会变成拉选区。
-主题按钮显示「点一下会切到的那个模式」的图标：浅色主题显示月亮，深色主题显示太阳。
+Everything on the page (titles, field names and values, device path, status bar, log entries)
+can be selected with the mouse and copied with Ctrl+C: display text is a selectable
+`TextBlock`, while button captions stay non-selectable `Text` so pressing a button does not
+start a text selection. The theme button shows the mode a click would switch to: a moon in
+the light theme, a sun in the dark one.
 
-配色、字号、间距与圆角全部来自设计文档的 token，浅色与深色两套在
-`src/app/ui_main.cpp` 的 `palette()` / `theme()` 里各写一次（`theme()` 同时把这些
-颜色灌进 KTUI 主题，让下拉框、输入框、滚动条等原生控件跟着变）。
+Colours, font sizes, spacing and radii all come from the design tokens, spelled out once for
+each theme in `palette()` / `theme()` in `src/app/ui_main.cpp` (`theme()` also feeds these
+colours into the KTUI theme so pickers, text boxes and scrollbars follow along).
 
-设计文档里的英文文案按文档要求写成中文；中英文案都在 `resources/i18n/*.txt`。
-**改完文案要 `touch src/app/app.rc` 再构建**——资源编译器把两个 txt 以 RCDATA 内嵌，
-xmake 不跟踪这条依赖，否则界面会继续显示旧字符串。
+The English copy in the design document is written in Chinese as the document asks; both
+languages live in `resources/i18n/*.txt`. **After editing those files, `touch src/app/app.rc`
+before building** - the resource compiler embeds both tables as RCDATA and xmake does not
+track that dependency, so the UI would otherwise keep showing the old strings.
 
-## 构建
+## Building
 
-依赖：
+Requirements:
 
 - Windows 10/11 x64
-- Visual Studio 2026（MSVC v14.5x）与 Windows SDK
+- Visual Studio 2026 (MSVC v14.5x) and the Windows SDK
 - xmake 2.9+
-- git（首次构建时拉取第三方源码）
+- git (the first build fetches the third party sources)
+- python 3 (to run `scripts/fetch-deps.py`)
 
 ```sh
-python scripts/fetch-deps.py   # 首次构建前：拉取第三方源码
-xmake                          # 配置并编译（Release）
-xmake run                      # 运行
-xmake f -m debug               # 切换到 Debug
+python scripts/fetch-deps.py   # once, before the first build: fetch third party sources
+xmake                          # configure and build (Release)
+xmake run                      # run
+xmake f -m debug               # switch to Debug
 ```
 
-`scripts/fetch-deps.py` 会把 `KerneTile v2.7.0` 与 `hidpp v1.0.0` 克隆到
-`build/third_party/`，并在每个目录写入 `.fetched-ref`；版本未变时重复执行是空操作，
-版本变了会重新克隆。第三方源码**不进入本仓库**（`.gitignore` 忽略了 `build/`），
-xmake 在源码缺失时会直接提示先运行该脚本。
+`scripts/fetch-deps.py` clones `KerneTile v2.7.0` and `hidpp v1.0.0` into `build/third_party/`
+and writes a `.fetched-ref` in each directory; running it again with unchanged versions is a
+no-op, a version change re-clones. The third party sources are **not** vendored (`.gitignore`
+covers `build/`); xmake tells you to run the script when they are missing.
 
-产物：`build/bin/hid_deviceinfo.exe`。使用静态 CRT，无 VC++ 运行库依赖。
+Output: `build/bin/hid_deviceinfo.exe`. Static CRT, so there is no VC++ runtime dependency.
 
-## 编辑器（clangd）
+## Releases
 
-项目不是 CMake 工程，clangd 需要 xmake 导出的编译数据库，否则所有 `#include "app/..."`、
-`#include <ktui/...>` 都解析不到，跳转和补全都失效：
+`.github/workflows/release.yml` dispatches the build to a self-hosted runner on the remote
+build server (labels `self-hosted / windows / x64`, overridable with the `RUNNER_LABELS`
+repository variable) when a `vX.Y.Z` tag is pushed, a release is published, or the workflow is
+run by hand.
+
+- The tag version is stamped into `xmake.lua` and into `version_label` in
+  `resources/i18n/*.txt`, so the exe reports the same version as the release.
+- Artifacts: `hid-deviceinfo-vX.Y.Z-win64.zip` (exe + README),
+  `hid-deviceinfo-vX.Y.Z-win64.exe` and `latest.yml` (version + sha512(base64) / sha256 / size).
+- All three are attached to the GitHub release; if anything fails they are still available as
+  an Actions artifact.
+
+## Editor (clangd)
+
+The project is not a CMake project, so clangd needs the compilation database xmake can
+export; without it every `#include "app/..."` and `#include <ktui/...>` fails to resolve and
+go-to-definition / completion stop working:
 
 ```sh
 xmake project -k compile_commands --lsp=clangd build/clangd
 ```
 
-- 产物是 `build/clangd/compile_commands.json`（141 个 TU，已被 `.gitignore` 忽略）。
-  `--lsp=clangd` 让 xmake 把它自己的 include 目录、宏（`_HAS_EXCEPTIONS=0` 等）写成
-  clang 可解析的形式，并顺带注入 MSVC 与 Windows SDK 的系统头路径。
-- `.clangd` 只做两件事：把 `CompilationDatabase` 指到上面那个目录，以及对齐
-  `-fms-compatibility-version`（决定 `_MSC_VER`）。编辑器不需要额外参数，Zed/VS Code
-  的 clangd 都会读到项目根的 `.clangd`。
-- **改了 `xmake.lua`、增删源文件、切换 debug/release 之后要重跑一次上条命令**，否则
-  新文件没有编译命令（跳转失效），旧条目也会指向过期的 `-I`。
-- 跳转到别的 `.cpp` 里的定义依赖后台索引，首次打开项目要等索引建完（本机约 1~2 分钟，
-  缓存在 `%LOCALAPPDATA%\clangd\index`，之后秒开）。可以拿
-  `clangd --check=src/main.cpp` 自检：结尾必须打印 `All checks completed, 0 errors`。
+- The output is `build/clangd/compile_commands.json` (141 TUs, ignored by `.gitignore`).
+  `--lsp=clangd` makes xmake write its own include directories and defines
+  (`_HAS_EXCEPTIONS=0` and friends) in a form clang can parse, and injects the MSVC and
+  Windows SDK system header paths while it is at it.
+- `.clangd` only does two things: point `CompilationDatabase` at that directory and align
+  `-fms-compatibility-version` (which decides `_MSC_VER`). No extra editor arguments are
+  needed; the clangd in Zed/VS Code picks up the `.clangd` at the project root.
+- **Re-run the command above after changing `xmake.lua`, adding or removing sources, or
+  switching debug/release**, otherwise new files have no compile command (no navigation) and
+  old entries point at stale `-I` paths.
+- Cross-file go-to-definition relies on the background index; the first open of the project
+  waits for it to build (about 1-2 minutes here, cached in `%LOCALAPPDATA%\clangd\index`,
+  instant afterwards). `clangd --check=src/main.cpp` is a quick self-test: it must end with
+  `All checks completed, 0 errors`.
 
-## 目录结构
+## Layout
 
 ```
-xmake.lua                 构建脚本
-scripts/fetch-deps.py     从 GitHub 拉取第三方源码到 build/third_party
-resources/i18n/en.txt     英文界面文案
-resources/i18n/zh.txt     中文界面文案（UTF-8）
-src/main.cpp              入口：窗口、--dump-devices、资源初始化
-src/hid/hidpp_bridge.h    HID 抽象层对外接口（纯 POD + 状态码）
-src/hid/hidpp_bridge.cpp  hidpp 的异常边界，唯一开启 C++ 异常的 TU
-src/app/app.h/.cpp        应用状态与行为：枚举、打开设备、读写、主题、语言
-src/app/app_config.h/.cpp 配置持久化（INI）
-src/app/i18n.h/.cpp       从 RCDATA 资源加载文案表
+.github/workflows/release.yml  tag triggered release pipeline
+xmake.lua                 build script
+scripts/fetch-deps.py     clones the third party sources into build/third_party
+resources/i18n/en.txt     English UI strings
+resources/i18n/zh.txt     Chinese UI strings (UTF-8)
+src/main.cpp              entry point: window, --dump-devices, resource init
+src/hid/hidpp_bridge.h    HID abstraction the UI sees (plain POD + status codes)
+src/hid/hidpp_bridge.cpp  the hidpp exception boundary, the only TU with C++ exceptions
+src/app/app.h/.cpp        app state and behaviour: enumerate, open, I/O thread, theme, language
+src/app/app_config.h/.cpp INI configuration
+src/app/i18n.h/.cpp       loads the string tables from RCDATA
 src/app/ui.h
-src/app/ui_main.cpp       KTUI 控件树
-src/app/app.rc            图标、版本信息、内嵌 i18n 文本
+src/app/ui_main.cpp       the KTUI widget tree
+src/app/app.rc            icon, version info, embedded i18n tables
 src/app/icon.ico
 ```
 
-## 实现要点
+## Implementation notes
 
-**异常边界。** hidpp 用 `hidpp::error` 抛异常表示超时与失败，而 KTUI 要求零异常
-（`/EHs-c-`、`_HAS_EXCEPTIONS=0`）。因此 `hidpp_bridge` 是唯一开启异常的翻译单元，
-对外只暴露结构体与 `ok / timeout / error` 状态码，UI 层不出现 `try`/`catch`。
+**Exception boundary.** hidpp reports timeouts and failures by throwing `hidpp::error`, while
+KTUI requires exceptions off (`/EHs-c-`, `_HAS_EXCEPTIONS=0`). `hidpp_bridge` is therefore the
+only translation unit built with exceptions on; it exposes plain structs and
+`ok / timeout / error` status codes, and no `try`/`catch` ever appears in the UI layer.
 
-编译期所有目标统一使用 `_HAS_EXCEPTIONS=0` 与 `_HAS_STATIC_RTTI=0`：MSVC 的标准库
-异常类在两种配置下布局不同，混用会让跨 TU 传递的 `std::system_error` 变成垃圾值。
+Every target is compiled with the same `_HAS_EXCEPTIONS=0` and `_HAS_STATIC_RTTI=0`: MSVC's
+standard library exception classes have different layouts under the two configurations, and
+mixing them turns a `std::system_error` crossing a TU boundary into garbage.
 
-**读取。** 手动读取在 UI 线程以 50 ms 超时调用；「自动读取」起一个后台线程，以
-100 ms 超时循环读取，读到数据通过 `Dispatcher::post_task` 回投 UI 线程追加文本，
-设备被关闭或出错时线程自行退出。
+**Transfers run on their own thread.** One I/O thread owns the device handle for as long as the
+device is open: the UI thread only appends the report it wants to send to a queue or posts a
+single read request, then returns immediately. The I/O thread drains the write queue first and
+then, while auto-read is on, reads once with a 50 ms timeout; results go back to the UI thread
+through `Dispatcher::post_task`. The mutex only guards the queue and the flags and is never
+held across a read or a write, so a stalled driver cannot freeze the window; closing or
+switching devices calls `stop_io()` (join) before `CloseHandle`.
 
-**界面重建。** 设备列表、语言、主题变化时 `App::rebuild()` 会重建整棵控件树
-（延迟到事件处理之后，避免在控件回调里销毁自身）。用户输入与设备信息存在
-`ktui::Property` 中，控件树重建不会丢状态。
+**Rebuilds.** Changing the device list, the language or the theme calls `App::rebuild()`, which
+replaces the whole widget tree (deferred until after the event handler, so a control never
+destroys itself inside its own callback). User input and device info live in `ktui::Property`
+objects, so a rebuild loses no state; the transfer logs are `ktui::ObservableList`s, so a new
+report repaints just its own row instead of the whole page.
 
-**文案。** `resources/i18n/*.txt` 由资源编译器以 RCDATA 嵌入，运行时按
-`key=value` 解析；缺少的键回退到英文表，因此可先只翻译一部分。
+**Strings.** `resources/i18n/*.txt` are embedded as RCDATA and parsed as `key=value` at
+runtime; a missing key falls back to the English table, so partial translations are fine.
 
-## 配置
+## Configuration
 
-`%LOCALAPPDATA%\hid-deviceinfo\config.ini`，键与原 Qt 版本一致：
+`%LOCALAPPDATA%\hid-deviceinfo\config.ini`:
 
 ```ini
 vid=0x258A
 pid=0x0138
 write_buffer=01 02 0A
-read_buffer=
 dark_mode=true
 language=zh
 ```
 
-首次运行若不存在该文件，会尝试读取旧版的 `~/sino_timesync.ini`。
+When the file does not exist yet, the old Qt build's `~/sino_timesync.ini` is tried (a
+`read_buffer` key in it is ignored).
 
-## 诊断
+## Diagnostics
 
 ```bat
 build\bin\hid_deviceinfo.exe --dump-devices
 ```
 
-以 `VID:PID  iface=接口号  产品名  设备路径` 的格式列出所有 HID collection。
-该程序是 GUI 子系统，命令会自动附加到调用它的控制台。
+Prints every HID collection as `VID:PID  iface=<n>  <product>  <device path>`. The exe is a
+GUI subsystem binary, so the command attaches to the console that invoked it.
 
-## 许可
+## License
 
-MIT。第三方库遵循各自许可：KerneTile（MIT）、hidpp（BSD-3-Clause）。
+MIT. Third party libraries keep their own licenses: KerneTile (MIT), hidpp (BSD-3-Clause).
