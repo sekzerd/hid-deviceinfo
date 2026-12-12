@@ -19,6 +19,10 @@ on:
     tags:
       # GitHub filter pattern: + means "the preceding character, one or more times".
       - "v[0-9]+.[0-9]+.[0-9]+"
+  # A tag created in the web UI (Releases -> Draft a new release -> new tag) does
+  # NOT fire a push event, so publishing the release is the other way in.
+  release:
+    types: [published]
   # Re-run by hand on an existing tag (Actions page -> Run workflow; leave the
   # tag empty to use the current ref, which then has to be a tag).
   workflow_dispatch:
@@ -42,12 +46,23 @@ env:
 
 jobs:
   build:
-    # Remote build server: self-hosted runner with the windows/x64 labels.
-    # If the server only carries custom labels, use e.g. [self-hosted, hid-build].
-    runs-on: [self-hosted, windows, x64]
+    # Remote build server: a self-hosted runner on the Windows box that has the
+    # MSVC toolchain, git and python.
+    # Set the repository variable RUNNER_LABELS (Settings -> Variables) to a JSON
+    # array such as ["self-hosted","hid-build"] if the machine was registered with
+    # custom labels; otherwise the default labels of a Windows runner are used.
+    # A job left in "queued" with no steps means no runner matched these labels.
+    runs-on: ${{ vars.RUNNER_LABELS != '' && fromJSON(vars.RUNNER_LABELS) || fromJSON('["self-hosted", "windows", "x64"]') }}
     timeout-minutes: 40
 
     steps:
+      - name: Runner info
+        shell: bash
+        run: |
+          echo "event: $GITHUB_EVENT_NAME"
+          echo "ref:   $GITHUB_REF ($GITHUB_REF_TYPE)"
+          echo "runner: $RUNNER_NAME / $RUNNER_OS / $RUNNER_ARCH"
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
