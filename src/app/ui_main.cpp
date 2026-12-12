@@ -393,19 +393,9 @@ WidgetPtr log_row(std::size_t index, const TransferEntry& entry, const Palette& 
         .padding(0.0f, 10.0f);
 }
 
-// Log area of one direction. An empty log is a placeholder box; otherwise the
-// list is bound to the observable list and appends only redraw their own row.
-WidgetPtr log_panel(App& app, ObservableList<TransferEntry>& log, const std::string& empty_text,
-                    float height, const Palette& p) {
-    if (log.empty()) {
-        return Box{label(empty_text, 12.0f, p.muted)}
-            .alignment(Alignment::center())
-            .height(height)
-            .corner_radius(8.0f)
-            .background_color(p.inset)
-            .border(p.border, 1.0f);
-    }
-
+// Log area of one direction. An empty log is just the empty inset box; the list
+// is bound to the observable list, so appends redraw only their own row.
+WidgetPtr log_panel(ObservableList<TransferEntry>& log, float height, const Palette& p) {
     const Palette colours = p;
     return VirtualList{}
         .item_height(kLogRowHeight)
@@ -689,18 +679,18 @@ WidgetPtr build(App& app) {
             .spacing(12.0f)
             .align_items(AlignItems::Center),
         // Every report that reached the endpoint, newest first, with its time.
-        log_panel(app, app.sent_log(), s.send_log_empty, kSendLogHeight, p),
+        log_panel(app.sent_log(), kSendLogHeight, p),
     }
                                .spacing(kTransferGap)
                                .align_items(AlignItems::Stretch);
 
     WidgetPtr receive_column = VStack{
-        HStack{label(s.receive, 14.0f, p.text), Spacer(), label(s.read_only, 12.0f, p.muted)}
+        HStack{label(s.receive, 14.0f, p.text), Spacer()}
             .spacing(12.0f)
             .align_items(AlignItems::Center),
         // Newest first: a virtualized list does not follow its tail on its own,
         // so the newest report has to land at the top to stay visible.
-        log_panel(app, app.received_log(), s.receive_placeholder, kReceiveLogHeight, p),
+        log_panel(app.received_log(), kReceiveLogHeight, p),
         HStack{
             Checkbox(s.auto_read)
                 .font_size(12.0f)

@@ -85,11 +85,9 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(app_subtitle);
     HID_I18N_FIELD(status_connected);
     HID_I18N_FIELD(status_disconnected);
-    HID_I18N_FIELD(status_ready);
     HID_I18N_FIELD(status_idle);
     HID_I18N_FIELD(refreshed_at);
     HID_I18N_FIELD(language_name);
-    HID_I18N_FIELD(receive_placeholder);
     HID_I18N_FIELD(version_label);
     HID_I18N_FIELD(reload);
     HID_I18N_FIELD(find_device);
@@ -109,7 +107,6 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(send_hint);
     HID_I18N_FIELD(send_placeholder);
     HID_I18N_FIELD(receive);
-    HID_I18N_FIELD(read_only);
     HID_I18N_FIELD(auto_read);
     HID_I18N_FIELD(read);
     HID_I18N_FIELD(clear);
@@ -117,7 +114,6 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(exported_at);
     HID_I18N_FIELD(text_files);
     HID_I18N_FIELD(saved_to);
-    HID_I18N_FIELD(send_log_empty);
     HID_I18N_FIELD(select_device);
     HID_I18N_FIELD(language_button);
     HID_I18N_FIELD(theme_light);

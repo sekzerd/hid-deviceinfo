@@ -16,11 +16,9 @@ struct Strings {
     std::string app_subtitle;
     std::string status_connected;
     std::string status_disconnected;
-    std::string status_ready;
     std::string status_idle;
     std::string refreshed_at;
     std::string language_name;
-    std::string receive_placeholder;
     std::string version_label;
     std::string reload;
     std::string find_device;
@@ -40,7 +38,6 @@ struct Strings {
     std::string send_hint;
     std::string send_placeholder;
     std::string receive;
-    std::string read_only;
     std::string auto_read;
     std::string read;
     std::string clear;
@@ -48,7 +45,6 @@ struct Strings {
     std::string exported_at;
     std::string text_files;
     std::string saved_to;
-    std::string send_log_empty;
     std::string select_device;
     std::string language_button;
     std::string theme_light;

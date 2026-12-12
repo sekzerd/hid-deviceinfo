@@ -426,7 +426,7 @@ void App::apply_device_info(const hidpp_bridge::CollectionInfo& info) {
 
     status_text.set(s.status_connected);
     status_color.set(theme.colors.success);
-    status_detail.set(s.status_ready);
+    status_detail.set("");
     refreshed_text.set(s.refreshed_at + " " + local_time_hms());
 }
 
@@ -531,8 +531,8 @@ void App::read_once() {
     }
 }
 
-// Drops the receive history. The empty list is drawn as a placeholder instead of
-// a bound virtual list, so the view has to be rebuilt to swap it back in.
+// Drops the receive history. The bound list applies the reset itself, so the
+// view needs no rebuild.
 void App::clear_read() {
     if (recv_log_.empty()) {
         return;
@@ -540,7 +540,6 @@ void App::clear_read() {
     recv_log_.clear();
     in_bytes_ = 0;
     transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
-    schedule_rebuild();
 }
 
 void App::set_auto_read(bool enabled) {
@@ -620,15 +619,9 @@ void App::push_entry(ktui::ObservableList<TransferEntry>& log, const std::string
         return;
     }
     // Newest first: the tail of the list is where rows fall off the cap.
-    const bool was_empty = log.empty();
     log.insert(0, TransferEntry{local_time_ms(), hex, bytes});
     while (log.size() > kMaxLogEntries) {
         log.erase(log.size() - 1);
-    }
-    // An empty log is drawn as a placeholder rather than a bound virtual list,
-    // so the very first entry has to rebuild the view to appear at all.
-    if (was_empty) {
-        schedule_rebuild();
     }
 }
 
