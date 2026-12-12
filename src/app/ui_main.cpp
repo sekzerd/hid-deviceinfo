@@ -762,24 +762,14 @@ WidgetPtr build(App& app) {
                               .align_items(AlignItems::Center);
 
     // -------------------------------------------------------------- assembly
+    // Notices are toasts floating over this page (App::notify), so nothing here
+    // grows or shrinks when a write, a read or a save reports something.
     std::vector<WidgetPtr> body;
-    body.reserve(6);
+    body.reserve(5);
     body.push_back(std::move(header_bar));
     body.push_back(std::move(device_card));
     body.push_back(std::move(info_card));
     body.push_back(std::move(transfer_card));
-
-    // Send / read failures belong to the data transfer card, so the alert sits
-    // right below it instead of pushing the whole page down from the top.
-    const std::string message = app.error.get();
-    if (!message.empty()) {
-        body.push_back(InfoBar(message)
-                           .severity(static_cast<InfoBarSeverity>(app.notice_severity()))
-                           .is_open(true)
-                           .is_closable(true)
-                           .on_close([&app] { app.clear_error(); }));
-    }
-
     body.push_back(std::move(status_bar));
 
     // Page padding goes through the Padding layout box: a stack's own padding

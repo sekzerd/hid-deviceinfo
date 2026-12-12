@@ -243,8 +243,6 @@ void App::start() {
     ui_.set_theme(ui::theme(config_.dark_mode));
 
     clear_device_info();
-    error.set("");
-    notice_severity_ = 0;
 
     out_bytes_ = 0;
     in_bytes_ = 0;
@@ -355,8 +353,6 @@ bool App::enumerate(bool by_vid_pid) {
         return true;
     }
 
-    error.set("");
-    notice_severity_ = 0;
     open_row(0);
     return true;
 }
@@ -385,8 +381,6 @@ void App::open_row(int row) {
 
     open_index_ = static_cast<long long>(index);
     selected_row_ = row;
-    error.set("");
-    notice_severity_ = 0;
     apply_device_info(collections_[index]);
 
     if (auto_read.get()) {
@@ -453,16 +447,29 @@ void App::clear_device_info() {
     refreshed_text.set(s.refreshed_at + " " + local_time_hms());
 }
 
-void App::fail(std::string message, bool warning) {
-    notice_severity_ = warning ? 2 : 3;
-    error.set(std::move(message));
-    schedule_rebuild();
+// Notices float over the page as WinUI toasts. An inline banner would reflow the
+// fixed-height card layout every time a write or a read failed.
+void App::notify(std::string message, ktui::ToastSeverity severity) {
+    if (message.empty()) {
+        return;
+    }
+    // Deferred: the toast host positions itself against the active window, and
+    // startup notices are raised while start() is still building the view.
+    ui_.dispatcher().post_task([this, message = std::move(message), severity] {
+        if (shutting_down_) {
+            return;
+        }
+        ktui::Toast toast(std::move(message));
+        toast.severity(severity)
+            .placement(ktui::ToastPlacement::BottomCenter)
+            .duration_sec(severity == ktui::ToastSeverity::Error ? 6.0f : 3.5f);
+        toast.show();
+    });
 }
 
-void App::clear_error() {
-    error.set("");
-    notice_severity_ = 0;
-    schedule_rebuild();
+void App::fail(std::string message, bool warning) {
+    notify(std::move(message),
+           warning ? ktui::ToastSeverity::Warning : ktui::ToastSeverity::Error);
 }
 
 void App::note_write_buffer(const std::string& value) {
@@ -505,8 +512,6 @@ void App::send_hex() {
                                                        bytes.begin() + static_cast<std::ptrdiff_t>(shown))),
                shown);
 
-    error.set("");
-    notice_severity_ = 0;
     schedule_rebuild();
 }
 
@@ -659,9 +664,8 @@ void App::save_transfer_log() {
         return;
     }
 
-    error.set(std::string(strings().saved_to) + " " + result.first_path());
-    notice_severity_ = 1;
-    schedule_rebuild();
+    notify(std::string(strings().saved_to) + " " + result.first_path(),
+           ktui::ToastSeverity::Success);
 }
 
 bool App::write_log_file(const std::string& path, std::string* error) {

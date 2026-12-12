@@ -64,7 +64,6 @@ public:
     void set_language(bool chinese);
     // Client height in DIP, so the view can size the log area to the window.
     [[nodiscard]] float client_height() const;
-    void clear_error();
     // Keeps the "n B" payload counter in sync with the send box.
     void note_write_buffer(const std::string& value);
 
@@ -73,8 +72,6 @@ public:
     [[nodiscard]] bool chinese() const;
     [[nodiscard]] const std::vector<std::string>& device_labels() const { return labels_; }
     [[nodiscard]] int selected_row() const { return selected_row_; }
-    // 0 = no notice, 1 = success, 2 = warning, 3 = error (InfoBarSeverity).
-    [[nodiscard]] int notice_severity() const { return notice_severity_; }
     [[nodiscard]] ktui::ObservableList<TransferEntry>& sent_log() { return sent_log_; }
     [[nodiscard]] ktui::ObservableList<TransferEntry>& received_log() { return recv_log_; }
 
@@ -101,7 +98,6 @@ public:
     ktui::Property<std::string> pid_input;
     ktui::Property<std::string> write_buffer;
     ktui::Property<bool> auto_read;
-    ktui::Property<std::string> error;
 
 private:
     void rebuild();
@@ -114,6 +110,10 @@ private:
     void apply_device_info(const hidpp_bridge::CollectionInfo& info);
     void clear_device_info();
 
+    // Notices (errors, warnings, save confirmations) are WinUI toasts floating
+    // over the page: an inline banner would push the fixed-height cards around
+    // every time a write or a read failed.
+    void notify(std::string message, ktui::ToastSeverity severity);
     void fail(std::string message, bool warning = false);
 
     void start_worker();
@@ -144,7 +144,6 @@ private:
     std::mutex io_mutex_;
     bool started_{false};
     bool shutting_down_{false};
-    int notice_severity_{0};
     std::atomic<bool> rebuild_pending_{false};
     float last_resize_height_{0.0f};
     std::size_t out_bytes_{0};
