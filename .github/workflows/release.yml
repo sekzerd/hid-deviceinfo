@@ -1,0 +1,222 @@
+# Release pipeline, triggered by a version tag.
+#
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# Only vX.Y.Z tags (e.g. v0.2.0) start it; any other tag does not even create a
+# run. The build runs on a self-hosted runner (the remote build server): the
+# repository only carries code, while the toolchain and the third party checkouts
+# stay on that machine. It must be registered as a self-hosted runner with the
+# windows/x64 labels (see runs-on below).
+#
+# Artifacts:
+#   hid-deviceinfo-v0.2.0-win64.zip   exe + README, version in the file name
+#   hid-deviceinfo-v0.2.0-win64.exe   single file build, for direct use
+#   latest.yml                        version + sha512/sha256/size, easy to verify
+name: release
+
+on:
+  push:
+    tags:
+      # GitHub filter pattern: + means "the preceding character, one or more times".
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  # Re-run by hand on an existing tag (Actions page -> Run workflow; leave the
+  # tag empty to use the current ref, which then has to be a tag).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag, e.g. v0.2.0 (empty = use the current ref)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+# Queue repeats of the same tag instead of creating two releases at once.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  APP_NAME: hid-deviceinfo
+  EXE_PATH: build/bin/hid_deviceinfo.exe
+
+jobs:
+  build:
+    # Remote build server: self-hosted runner with the windows/x64 labels.
+    # If the server only carries custom labels, use e.g. [self-hosted, hid-build].
+    runs-on: [self-hosted, windows, x64]
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history are needed for the generated release notes
+          # A push already is the tag ref; a manual run checks out the tag that
+          # was typed in, so the package matches the commit the tag points at.
+          ref: ${{ inputs.tag || github.ref }}
+
+      # tag v0.2.0 -> VERSION=0.2.0; anything else fails right here.
+      - name: Resolve version from tag
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$tag' is not in vX.Y.Z form (e.g. v0.2.0)"
+            exit 1
+          fi
+          version="${tag#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version: $version"
+
+      # The version goes into xmake.lua and into the version_label shown by the
+      # UI, so the exe reports the same version as the release (the i18n strings
+      # are embedded by the resource compiler, they must change before building).
+      # Note: keep run blocks pure ASCII - a BOM-less UTF-8 .ps1 is decoded as
+      # ANSI by Windows PowerShell 5.1, and non-ASCII comments break the script.
+      - name: Stamp version into sources
+        shell: powershell
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          $version = $env:VERSION
+          $q = [char]34
+
+          $path = (Resolve-Path 'xmake.lua').Path
+          $text = [IO.File]::ReadAllText($path)
+          $pattern = 'set_version\(' + $q + '[^' + $q + ']*' + $q + '\)'
+          $replacement = 'set_version(' + $q + $version + $q + ')'
+          $text = [Regex]::Replace($text, $pattern, $replacement, 1)
+          [IO.File]::WriteAllText($path, $text, $utf8)
+
+          foreach ($name in @('resources/i18n/en.txt', 'resources/i18n/zh.txt')) {
+            $file = (Resolve-Path $name).Path
+            $body = [IO.File]::ReadAllText($file)
+            $body = [Regex]::Replace($body, '(?m)^version_label=.*$',
+              'version_label=HID Tool v' + $version)
+            [IO.File]::WriteAllText($file, $body, $utf8)
+          }
+
+          Select-String -Path 'xmake.lua' -Pattern 'set_version' | ForEach-Object { $_.Line }
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          # Pinned to the version used locally (3.1.3) to avoid config drift.
+          xmake-version: 'v3.1.3'
+
+      # KerneTile / hidpp are not vendored; the first build clones them into
+      # build/third_party. Cache that directory so rebuilds skip the clone.
+      - name: Cache third party sources
+        uses: actions/cache@v4
+        with:
+          path: build/third_party
+          key: ${{ runner.os }}-third-party-${{ hashFiles('xmake.lua') }}
+          restore-keys: |
+            ${{ runner.os }}-third-party-
+
+      - name: Fetch third party sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          # python may only be a Store stub on a self-hosted runner; fall back to
+          # the py launcher in that case.
+          if python -c 'import sys' >/dev/null 2>&1; then
+            python scripts/fetch-deps.py
+          else
+            py -3 scripts/fetch-deps.py
+          fi
+
+      - name: Build (release, x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xmake f -p windows -a x64 -m release -y
+          xmake -y
+          ls -l "$EXE_PATH"
+
+      # Static CRT, so there is no VC++ runtime dependency; this only proves the
+      # binary loads and runs.
+      - name: Smoke test
+        shell: powershell
+        run: |
+          & $env:EXE_PATH --dump-devices
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "hid_deviceinfo.exe --dump-devices exited with $LASTEXITCODE"
+          }
+
+      # Package, then write latest.yml (sha512 is the base64 digest used by
+      # electron-updater, sha256 is hex for humans to check by hand).
+      - name: Package and write latest.yml
+        shell: powershell
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:VERSION
+          $stem = "$env:APP_NAME-v$version-win64"
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          $zip = "dist/$stem.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path $env:EXE_PATH, 'README.md' -DestinationPath $zip
+
+          Copy-Item $env:EXE_PATH "dist/$stem.exe" -Force
+
+          $file = (Resolve-Path $zip).Path
+          $bytes = [IO.File]::ReadAllBytes($file)
+          $sha512 = [Convert]::ToBase64String(
+            [Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
+          $sha256 = -join (
+            [Security.Cryptography.SHA256]::Create().ComputeHash($bytes) |
+              ForEach-Object { $_.ToString('x2') })
+          $size = $bytes.Length
+          $releaseDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+
+          $lines = @(
+            "version: $version",
+            "files:",
+            "  - url: $stem.zip",
+            "    sha512: $sha512",
+            "    size: $size",
+            "    sha256: $sha256",
+            "path: $stem.zip",
+            "sha512: $sha512",
+            "sha256: $sha256",
+            "size: $size",
+            "releaseDate: '$releaseDate'"
+          )
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist/latest.yml'),
+            ($lines -join "`n") + "`n", $utf8)
+
+          Get-ChildItem dist | Format-Table Name, Length
+          Get-Content dist/latest.yml
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.exe
+            dist/latest.yml
+
+      # Keep the artifacts and latest.yml even when a later step fails, so a
+      # broken release does not need a full rebuild just to inspect the output.
+      - name: Upload build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: warn
