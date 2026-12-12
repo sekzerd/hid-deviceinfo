@@ -8,7 +8,9 @@
 #define APP_H
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -116,8 +118,15 @@ private:
     void notify(std::string message, ktui::ToastSeverity severity);
     void fail(std::string message, bool warning = false);
 
-    void start_worker();
-    void stop_worker();
+    // ---- device I/O thread -------------------------------------------------
+    // Every read and write runs on one dedicated thread. The UI thread only
+    // enqueues requests, so a slow or stuck transfer can never block the window;
+    // the device handle is only touched while that thread is stopped.
+    void start_io();
+    void stop_io();
+    void io_loop(std::size_t index);
+    void on_write_done(const std::vector<std::uint8_t>& bytes, int written,
+                       const std::string& detail);
     // Prepends one entry to a log (newest first) and drops the oldest beyond the cap.
     void push_entry(ktui::ObservableList<TransferEntry>& log, const std::string& hex,
                     std::size_t bytes);
@@ -139,9 +148,14 @@ private:
     ktui::ObservableList<TransferEntry> recv_log_;
     int selected_row_{-1};
     std::atomic<long long> open_index_{-1};
-    std::atomic<bool> worker_stop_{false};
-    std::thread worker_;
+    std::thread io_thread_;
+    // Guards the request queue and the two flags below; never held across I/O.
     std::mutex io_mutex_;
+    std::condition_variable io_cv_;
+    std::deque<std::vector<std::uint8_t>> pending_writes_;
+    std::size_t pending_reads_{0};
+    bool io_stop_{false};
+    bool auto_read_active_{false};
     bool started_{false};
     bool shutting_down_{false};
     std::atomic<bool> rebuild_pending_{false};

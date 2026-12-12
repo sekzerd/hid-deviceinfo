@@ -273,8 +273,6 @@ void App::shutdown() {
         return;
     }
     shutting_down_ = true;
-
-    stop_worker();
     close_device();
 
     config_.vid = vid_input.get();
@@ -315,7 +313,7 @@ void App::refresh(bool by_vid_pid) {
 }
 
 bool App::enumerate(bool by_vid_pid) {
-    stop_worker();
+    // Drops the open handle and joins the I/O thread before touching the library.
     close_device();
 
     std::string err;
@@ -383,13 +381,14 @@ void App::open_row(int row) {
     selected_row_ = row;
     apply_device_info(collections_[index]);
 
-    if (auto_read.get()) {
-        start_worker();
-    }
+    // The I/O thread runs for as long as the device is open, so a send never has
+    // to wait for one to start.
+    start_io();
 }
 
 void App::close_device() {
-    stop_worker();
+    // Join the I/O thread before the handle goes away.
+    stop_io();
     const long long index = open_index_.exchange(-1);
     if (index >= 0) {
         library_.close(static_cast<std::size_t>(index));
@@ -491,30 +490,21 @@ void App::send_hex() {
         return;
     }
 
-    std::string err;
-    int written = -1;
+    // Hand the report to the I/O thread and return: the click handler must not
+    // wait for the driver, and a stuck write must not freeze the window.
+    bool queued = false;
     {
         std::lock_guard<std::mutex> lock(io_mutex_);
-        written = library_.write(static_cast<std::size_t>(open_index_.load()),
-                                 std::span<const std::uint8_t>(bytes.data(), bytes.size()), &err);
+        queued = !io_stop_ && io_thread_.joinable();
+        if (queued) {
+            pending_writes_.push_back(bytes);
+        }
     }
-    if (written < 0) {
-        fail(std::string(strings().err_write_failed) + ": " + err);
+    if (!queued) {
+        fail(strings().err_no_device);
         return;
     }
-
-    out_bytes_ += static_cast<std::size_t>(written);
-    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
-    // Log what actually left the endpoint, not what was typed: a short write is
-    // exactly the case the log has to make visible.
-    const std::size_t sent = static_cast<std::size_t>(written);
-    const std::size_t shown = sent < bytes.size() ? sent : bytes.size();
-    push_entry(sent_log_,
-               to_hex_string(std::vector<std::uint8_t>(bytes.begin(),
-                                                       bytes.begin() + static_cast<std::ptrdiff_t>(shown))),
-               shown);
-
-    schedule_rebuild();
+    io_cv_.notify_one();
 }
 
 void App::read_once() {
@@ -523,19 +513,19 @@ void App::read_once() {
         return;
     }
 
-    std::vector<std::uint8_t> report;
-    std::string err;
-    hidpp_bridge::ReadStatus status = hidpp_bridge::ReadStatus::timeout;
+    bool queued = false;
     {
         std::lock_guard<std::mutex> lock(io_mutex_);
-        status = library_.read(static_cast<std::size_t>(open_index_.load()), 50ms, &report, &err);
+        queued = !io_stop_ && io_thread_.joinable();
+        if (queued) {
+            ++pending_reads_;
+        }
     }
-
-    if (status == hidpp_bridge::ReadStatus::ok && !report.empty()) {
-        append_read(to_hex_string(report), report.size());
-    } else if (status == hidpp_bridge::ReadStatus::error) {
-        fail(std::string(strings().err_read_failed) + ": " + err);
+    if (!queued) {
+        fail(strings().err_no_device);
+        return;
     }
+    io_cv_.notify_one();
 }
 
 // Drops the receive history. The bound list applies the reset itself, so the
@@ -550,74 +540,162 @@ void App::clear_read() {
 }
 
 void App::set_auto_read(bool enabled) {
-    auto_read.set(enabled);
-    if (enabled) {
-        if (!has_device()) {
-            auto_read.set(false);
-            fail(strings().err_no_device);
-            return;
-        }
-        start_worker();
-    } else {
-        stop_worker();
+    if (enabled && !has_device()) {
+        auto_read.set(false);
+        fail(strings().err_no_device);
+        return;
     }
+    auto_read.set(enabled);
+    // Wake the I/O thread; it decides what to do from the flag alone.
+    {
+        std::lock_guard<std::mutex> lock(io_mutex_);
+        auto_read_active_ = enabled;
+    }
+    io_cv_.notify_all();
 }
 
-void App::start_worker() {
-    if (worker_.joinable()) {
-        worker_.join();
+// Starts the I/O thread for the currently open device. Called after a device was
+// opened; the thread lives as long as the device stays open, independent of
+// auto-read, so a write never has to spawn a thread of its own.
+void App::start_io() {
+    if (io_thread_.joinable()) {
+        io_thread_.join();
     }
     if (!has_device() || shutting_down_) {
         return;
     }
 
-    worker_stop_ = false;
+    {
+        std::lock_guard<std::mutex> lock(io_mutex_);
+        io_stop_ = false;
+        pending_writes_.clear();
+        pending_reads_ = 0;
+        auto_read_active_ = auto_read.get();
+    }
+
     const auto index = static_cast<std::size_t>(open_index_.load());
-    worker_ = std::thread([this, index] {
-        std::vector<std::uint8_t> report;
-        std::string err;
-        while (!worker_stop_.load()) {
-            report.clear();
-            hidpp_bridge::ReadStatus status = hidpp_bridge::ReadStatus::timeout;
-            {
-                std::lock_guard<std::mutex> lock(io_mutex_);
-                status = library_.read(index, 100ms, &report, &err);
-            }
-
-            if (status == hidpp_bridge::ReadStatus::ok) {
-                if (!report.empty()) {
-                    const std::string hex = to_hex_string(report);
-                    const std::size_t bytes = report.size();
-                    ui_.dispatcher().post_task([this, hex, bytes] {
-                        if (!shutting_down_) {
-                            append_read(hex, bytes);
-                        }
-                    });
-                }
-                continue;
-            }
-            if (status == hidpp_bridge::ReadStatus::timeout) {
-                continue;
-            }
-
-            const std::string detail = err;
-            ui_.dispatcher().post_task([this, detail] {
-                if (shutting_down_) {
-                    return;
-                }
-                auto_read.set(false);
-                fail(std::string(strings().err_read_failed) + ": " + detail);
-            });
-            break;
-        }
-    });
+    io_thread_ = std::thread([this, index] { io_loop(index); });
 }
 
-void App::stop_worker() {
-    worker_stop_ = true;
-    if (worker_.joinable()) {
-        worker_.join();
+// Stops the I/O thread and waits for it. After this returns the device handle is
+// guaranteed to be idle, so callers may close or replace it.
+void App::stop_io() {
+    {
+        std::lock_guard<std::mutex> lock(io_mutex_);
+        io_stop_ = true;
+        auto_read_active_ = false;
+        pending_reads_ = 0;
     }
+    io_cv_.notify_all();
+    if (io_thread_.joinable()) {
+        io_thread_.join();
+    }
+}
+
+// The only place the device is read or written. Requests arrive through the
+// queue; results go back to the UI thread through the dispatcher.
+void App::io_loop(std::size_t index) {
+    std::vector<std::uint8_t> report;
+    std::string err;
+
+    while (true) {
+        std::vector<std::uint8_t> write_bytes;
+        bool want_read = false;
+        {
+            std::unique_lock<std::mutex> lock(io_mutex_);
+            io_cv_.wait_for(lock, 50ms, [this] {
+                return io_stop_ || !pending_writes_.empty() || pending_reads_ > 0 ||
+                       auto_read_active_;
+            });
+            if (io_stop_) {
+                return;
+            }
+            if (!pending_writes_.empty()) {
+                write_bytes = std::move(pending_writes_.front());
+                pending_writes_.pop_front();
+            }
+            if (pending_reads_ > 0) {
+                --pending_reads_;
+                want_read = true;
+            }
+            want_read = want_read || auto_read_active_;
+        }
+
+        // Writes first: they are what the user is waiting on, and they are the
+        // only requests that can be answered without waiting for the device.
+        if (!write_bytes.empty()) {
+            const int written = library_.write(
+                index, std::span<const std::uint8_t>(write_bytes.data(), write_bytes.size()), &err);
+            const std::string detail = err;
+            ui_.dispatcher().post_task([this, write_bytes, written, detail] {
+                if (!shutting_down_) {
+                    on_write_done(write_bytes, written, detail);
+                }
+            });
+            continue;
+        }
+
+        if (!want_read) {
+            continue;
+        }
+
+        report.clear();
+        const hidpp_bridge::ReadStatus status = library_.read(index, 50ms, &report, &err);
+        if (status == hidpp_bridge::ReadStatus::ok) {
+            if (!report.empty()) {
+                const std::string hex = to_hex_string(report);
+                const std::size_t bytes = report.size();
+                ui_.dispatcher().post_task([this, hex, bytes] {
+                    if (!shutting_down_) {
+                        append_read(hex, bytes);
+                    }
+                });
+            }
+            continue;
+        }
+        if (status == hidpp_bridge::ReadStatus::timeout) {
+            continue;
+        }
+
+        // A hard error ends the auto-read session but keeps the thread alive so
+        // queued writes still reach the device.
+        {
+            std::lock_guard<std::mutex> lock(io_mutex_);
+            auto_read_active_ = false;
+        }
+        const std::string detail = err;
+        ui_.dispatcher().post_task([this, detail] {
+            if (shutting_down_) {
+                return;
+            }
+            auto_read.set(false);
+            fail(std::string(strings().err_read_failed) + ": " + detail);
+        });
+    }
+}
+
+// Runs on the UI thread once the I/O thread finished a write.
+void App::on_write_done(const std::vector<std::uint8_t>& bytes, int written,
+                        const std::string& detail) {
+    if (written < 0) {
+        std::string message(strings().err_write_failed);
+        if (!detail.empty()) {
+            message += ": " + detail;
+        }
+        fail(std::move(message));
+        return;
+    }
+
+    out_bytes_ += static_cast<std::size_t>(written);
+    transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
+
+    // Log what actually left the endpoint, not what was typed: a short write is
+    // exactly the case the log has to make visible.
+    const std::size_t shown = std::min(static_cast<std::size_t>(written), bytes.size());
+    push_entry(sent_log_,
+               to_hex_string(std::vector<std::uint8_t>(
+                   bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(shown))),
+               shown);
 }
 
 void App::push_entry(ktui::ObservableList<TransferEntry>& log, const std::string& hex,
