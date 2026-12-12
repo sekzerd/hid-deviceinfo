@@ -111,7 +111,6 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(read);
     HID_I18N_FIELD(clear);
     HID_I18N_FIELD(save);
-    HID_I18N_FIELD(exported_at);
     HID_I18N_FIELD(text_files);
     HID_I18N_FIELD(saved_to);
     HID_I18N_FIELD(select_device);

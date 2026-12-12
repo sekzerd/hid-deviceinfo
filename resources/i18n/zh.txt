@@ -30,7 +30,6 @@ auto_read=自动读取
 read=读取
 clear=清空
 save=保存
-exported_at=导出时间
 text_files=TXT 文件
 saved_to=已保存到
 select_device=请选择 HID 设备…

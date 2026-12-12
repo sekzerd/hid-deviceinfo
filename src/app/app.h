@@ -32,7 +32,8 @@ class Window;
 // without scrolling the virtual list (a virtualized list does not follow its
 // tail by itself).
 struct TransferEntry {
-    std::string time;   // "10:32:41.123", local time with milliseconds
+    std::string time;   // "10:32:41.123": what the list column shows
+    std::string stamp;  // "2026-12-12 10:32:41.123": what the export writes
     std::string hex;    // "55 65 01"
     std::size_t bytes{0};
 };

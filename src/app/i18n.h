@@ -42,7 +42,6 @@ struct Strings {
     std::string read;
     std::string clear;
     std::string save;
-    std::string exported_at;
     std::string text_files;
     std::string saved_to;
     std::string select_device;

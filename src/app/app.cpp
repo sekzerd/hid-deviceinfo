@@ -150,18 +150,20 @@ std::string local_time_hms() {
     return buffer;
 }
 
-// "12:04:31.123" stamps one log entry; milliseconds are what tell two reports
-// of a burst apart.
-std::string local_time_ms() {
+// "2026-12-12 12:04:31.123" stamps one log entry. The date is part of it because
+// the exported file outlives the session, while the on-screen list only shows the
+// time of day.
+std::string local_stamp_ms() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
     const auto fraction =
         std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
     std::tm local{};
     localtime_s(&local, &seconds);
-    char buffer[24];
-    std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d.%03d", local.tm_hour, local.tm_min,
-                  local.tm_sec, static_cast<int>(fraction.count()));
+    char buffer[40];
+    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d.%03d",
+                  local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour,
+                  local.tm_min, local.tm_sec, static_cast<int>(fraction.count()));
     return buffer;
 }
 
@@ -187,9 +189,9 @@ std::string local_date_time() {
     return buffer;
 }
 
-// UTF-8 file with a BOM, so Notepad and other Windows tools detect the encoding
-// of the Chinese section headers.
-bool write_utf8_file(const std::string& utf8_path, const std::string& text, std::string* error) {
+// Plain ASCII text file: the exported log carries English labels only, so it
+// needs neither a BOM nor an encoding hint.
+bool write_text_file(const std::string& utf8_path, const std::string& text, std::string* error) {
     const int wide_length =
         MultiByteToWideChar(CP_UTF8, 0, utf8_path.c_str(), -1, nullptr, 0);
     if (wide_length <= 0) {
@@ -206,8 +208,7 @@ bool write_utf8_file(const std::string& utf8_path, const std::string& text, std:
         return false;
     }
 
-    std::string bytes = "\xEF\xBB\xBF";
-    bytes += text;
+    const std::string& bytes = text;
     DWORD written = 0;
     const bool ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written,
                               nullptr) != 0 &&
@@ -746,7 +747,10 @@ void App::push_entry(ktui::ObservableList<TransferEntry>& log, const std::string
         return;
     }
     // Newest first: the tail of the list is where rows fall off the cap.
-    log.insert(0, TransferEntry{local_time_ms(), hex, bytes});
+    const std::string stamp = local_stamp_ms();
+    // The row column is narrow, so it shows "HH:MM:SS.mmm" (11 chars in).
+    const std::string time = stamp.size() > 11 ? stamp.substr(11) : stamp;
+    log.insert(0, TransferEntry{time, stamp, hex, bytes});
     while (log.size() > kMaxLogEntries) {
         log.erase(log.size() - 1);
     }
@@ -791,13 +795,13 @@ void App::save_transfer_log() {
 }
 
 bool App::write_log_file(const std::string& path, std::string* error) {
-    const i18n::Strings& s = strings();
-
+    // The file is plain ASCII: it is meant to be grepped, diffed and pasted into
+    // issue trackers, so the labels stay English whatever the UI language is.
     std::string text;
-    text += "# " + std::string(s.app_title) + " · " + std::string(s.data_transfer) + "\n";
-    text += "# " + std::string(s.version_label) + "\n";
-    text += std::string(s.device_path) + ": " + path_text.get() + "\n";
-    text += std::string(s.exported_at) + ": " + local_date_time() + "\n\n";
+    text += "# hid-deviceinfo transfer log\n";
+    text += "# version: " + strings().version_label + "\n";
+    text += "# device: " + path_text.get() + "\n";
+    text += "# exported: " + local_stamp_ms() + "\n\n";
 
     const auto write_section = [&text](const std::string& title,
                                        const ktui::ObservableList<TransferEntry>& log) {
@@ -805,15 +809,15 @@ bool App::write_log_file(const std::string& path, std::string* error) {
         // The list is newest first; a file is read top-down, so walk it backwards.
         for (std::size_t i = log.size(); i > 0; --i) {
             const TransferEntry& entry = log[i - 1];
-            text += entry.time + "  " + entry.hex + "\n";
+            text += entry.stamp + "  " + entry.hex + "\n";
         }
         text += "\n";
     };
 
-    write_section(s.send, sent_log_);
-    write_section(s.receive, recv_log_);
+    write_section("sent", sent_log_);
+    write_section("received", recv_log_);
 
-    return write_utf8_file(path, text, error);
+    return write_text_file(path, text, error);
 }
 
 std::string App::current_version() const {

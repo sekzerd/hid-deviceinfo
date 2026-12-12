@@ -30,7 +30,6 @@ auto_read=Auto Read
 read=Read
 clear=Clear
 save=Save
-exported_at=Exported
 text_files=TXT files
 saved_to=Saved to
 select_device=Select a HID device...

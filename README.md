@@ -19,8 +19,10 @@ through [hidpp](https://github.com/sekzerd/hidpp), and the build system is xmake
   polling behind the "auto read" switch.
 - Both directions are lists: every entry carries an `HH:MM:SS.mmm` timestamp and its byte
   count, newest first, and the receive log clears with one click.
-- "Save" exports both logs to a txt file (timestamped file name; device path, export time
-  and one section per direction, oldest entry first).
+- "Save" exports both logs to a txt file: plain ASCII with English labels (easy to grep,
+  diff or paste into an issue), a timestamped file name, one line per report as
+  `yyyy-mm-dd HH:MM:SS.mmm` plus the hex bytes, and a header with the version, device path
+  and export time followed by `[sent]` / `[received]` sections, oldest entry first.
 - Errors, warnings and save results appear as WinUI toasts in the top right corner of the
   window, floating above the page and disappearing on their own.
 - Light/dark theme (follows the system dark-mode setting on first run) and English/Chinese
