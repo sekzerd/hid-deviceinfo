@@ -461,7 +461,9 @@ void App::notify(std::string message, ktui::ToastSeverity severity) {
         }
         ktui::Toast toast(std::move(message));
         toast.severity(severity)
-            .placement(ktui::ToastPlacement::BottomCenter)
+            // Top right, Win11 notification style: notices stack under the
+            // title bar instead of covering the transfer card at the bottom.
+            .placement(ktui::ToastPlacement::TopRight)
             .duration_sec(severity == ktui::ToastSeverity::Error ? 6.0f : 3.5f);
         toast.show();
     });
