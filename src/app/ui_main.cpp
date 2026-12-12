@@ -183,6 +183,9 @@ constexpr const char* kIconCopy =
     "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2";
 constexpr const char* kIconSend = "M22 2 11 13M22 2 15 22l-4-9-9-4Z";
 constexpr const char* kIconDownload = "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3";
+constexpr const char* kIconTrash =
+    "M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"
+    "M10 11v6M14 11v6";
 constexpr const char* kIconMoon = "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z";
 constexpr const char* kIconSun =
     "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42"
@@ -642,6 +645,10 @@ WidgetPtr build(App& app) {
                 .bind_two_way(app.auto_read)
                 .on_change([&app](bool checked) { app.set_auto_read(checked); }),
             Spacer(),
+            // Clear sits immediately left of Read: wiping the log and grabbing
+            // one more report are the two things done from the same corner.
+            action_button(kIconTrash, s.clear, p, false, 36.0f,
+                          [&app] { app.clear_read(); }),
             action_button(kIconDownload, s.read, p, false, 36.0f,
                           [&app] { app.read_once(); }),
         }

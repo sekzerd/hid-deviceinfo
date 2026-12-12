@@ -31,6 +31,7 @@ receive=Receive
 read_only=Read Only
 auto_read=Auto Read
 read=Read
+clear=Clear
 select_device=Select a HID device...
 language_button=中
 theme_light=Light

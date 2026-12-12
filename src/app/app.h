@@ -44,6 +44,7 @@ public:
     void select_row(int row);
     void send_hex();
     void read_once();
+    void clear_read();
     void set_auto_read(bool enabled);
     void toggle_theme();
     void toggle_language();

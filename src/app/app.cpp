@@ -448,6 +448,18 @@ void App::read_once() {
     }
 }
 
+// Drops everything the receive box has accumulated. The log box shows a
+// placeholder instead of the bound text while the buffer is empty, so the view
+// has to be rebuilt to swap the placeholder back in. The OUT/IN counters stay:
+// they report the traffic of the session, not the contents of the log.
+void App::clear_read() {
+    if (read_buffer.get().empty()) {
+        return;
+    }
+    read_buffer.set(std::string());
+    schedule_rebuild();
+}
+
 void App::set_auto_read(bool enabled) {
     auto_read.set(enabled);
     if (enabled) {
@@ -525,6 +537,10 @@ void App::append_read(const std::string& hex) {
     in_bytes_ += (hex.size() + 1) / 3;
     transfer_summary.set(bytes_summary(out_bytes_, in_bytes_));
     std::string text = read_buffer.get();
+    // While the log is empty the box holds a bound text block that only exists
+    // once the buffer went from empty to non-empty, so the first report of a
+    // session needs the view rebuilt to show up at all.
+    const bool was_empty = text.empty();
     if (!text.empty()) {
         text.push_back('\n');
     }
@@ -537,6 +553,9 @@ void App::append_read(const std::string& hex) {
         }
     }
     read_buffer.set(text);
+    if (was_empty) {
+        schedule_rebuild();
+    }
 }
 
 void App::toggle_theme() {

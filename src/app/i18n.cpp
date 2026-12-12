@@ -112,6 +112,7 @@ void apply(const Table& english, const Table& table, Strings* out) {
     HID_I18N_FIELD(read_only);
     HID_I18N_FIELD(auto_read);
     HID_I18N_FIELD(read);
+    HID_I18N_FIELD(clear);
     HID_I18N_FIELD(select_device);
     HID_I18N_FIELD(language_button);
     HID_I18N_FIELD(theme_light);

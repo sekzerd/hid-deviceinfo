@@ -43,6 +43,7 @@ struct Strings {
     std::string read_only;
     std::string auto_read;
     std::string read;
+    std::string clear;
     std::string select_device;
     std::string language_button;
     std::string theme_light;

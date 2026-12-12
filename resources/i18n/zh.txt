@@ -31,6 +31,7 @@ receive=接收
 read_only=只读
 auto_read=自动读取
 read=读取
+clear=清空
 select_device=请选择 HID 设备…
 language_button=EN
 theme_light=浅色
